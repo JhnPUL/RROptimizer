@@ -1,7 +1,7 @@
 {
-  "version": "2.4.0",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.4.0.zip",
-  "sha256": "4ff85230486782f9d143403f7cefb8ae2dac15bf137661ab2b4e30a43583eb49",
-  "setupSha256": "1a5c671e96991bb3bc62d2a56596180527bbf6de8b887eec79d23873f158774a",
-  "notes": "Timer boost, RAM cleaner, FPS and 1% low in the overlay, Boost benchmark (off vs on) in Reports."
+  "version": "2.4.1",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.4.1.zip",
+  "sha256": "d58fd97c1f050c35fee22496fa2f071045fac6d991645c1b28395786446c0575",
+  "setupSha256": "d5da7a7e1e75042fe9b726f4fc239c4d749ba226856655f3bab546e411adfc34",
+  "notes": "Fix: ROS Reborn not starting after PLAY on some PCs. PLAY no longer turns on GPU Boost (DXVK), and if the game crashes with it, the optimizer turns it off by itself."
 }

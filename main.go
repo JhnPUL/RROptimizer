@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.4.0"
+const AppVersion = "2.4.1"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -679,6 +679,7 @@ func bind() {
 		if err := shellOpen(exe, "", filepath.Dir(exe)); err != nil {
 			return map[string]interface{}{"ok": false, "msg": err.Error()}
 		}
+		go launchWatch(time.Now())
 		return map[string]interface{}{"ok": true}
 	})
 	w.Bind("go_minimize", func() bool { pShowWindow.Call(hwnd, swMinimize); return true })
@@ -738,4 +739,28 @@ func bind() {
 	w.Bind("go_crashes", crashes)
 	w.Bind("go_pickSave", func(name string) interface{} { return fileDialog(true, name) })
 	w.Bind("go_pickOpen", func() interface{} { return fileDialog(false, "") })
+}
+
+// launchWatch: for 3 minutes after PLAY, catch a game that crashes while starting
+// (too fast for the normal crash guard to see it running).
+func launchWatch(start time.Time) {
+	for i := 0; i < 36; i++ {
+		time.Sleep(5 * time.Second)
+		cr := recentCrash()
+		if cr == nil {
+			continue
+		}
+		if u, ok := cr["unix"].(float64); !ok || int64(u) < start.Unix()-5 {
+			continue
+		}
+		if gameWasOn {
+			return // the normal crash guard handles crashes after the game was up
+		}
+		logf("WARN", "game failed to start: %v %v", cr["code"], cr["hint"])
+		cr["atStart"] = true
+		b, _ := json.Marshal(cr)
+		eval(fmt.Sprintf("window.hostCrash && window.hostCrash(%s)", b))
+		showWindow()
+		return
+	}
 }

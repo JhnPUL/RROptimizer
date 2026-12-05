@@ -308,7 +308,8 @@ function recommendLauncher(profile) {
   const hz = sys ? Math.max(0, ...sys.Gpus.map((g) => g.Refresh || 0)) : 60;
   const failed = lcur && Number(lcur.gpuBoostFailures) > 0;
   const r = { fpsBoost: true, smoothTimer: true, smoothPriority: true };
-  r.gpuBoost = failed ? false : (disc || tier !== 'LOW-END') ? true : !!(lcur && lcur.gpuBoost);
+  // DXVK only on a dedicated NVIDIA/AMD card that hasn't crashed with it; otherwise keep what the player has
+  r.gpuBoost = failed || cfg.noAutoDxvk ? false : disc && /nvidia|geforce|radeon/i.test(disc.Name) ? true : !!(lcur && lcur.gpuBoost);
   if (tier === 'HIGH-END') { r.fpsCap = 'monitor'; r.showOtherSkins = true; }
   else if (tier === 'MID-RANGE') { r.fpsCap = hz >= 144 ? 144 : 'monitor'; r.showOtherSkins = false; }
   else { r.fpsCap = 60; r.showOtherSkins = false; }
@@ -640,9 +641,21 @@ $('#crashFix').addEventListener('click', async () => {
   const ok = await applyLauncher({ gpuBoost: false });
   if (ok) { toast('GPU BOOST (DXVK) TURNED OFF'); $('#crashFix').style.display = 'none'; }
 });
-window.hostCrash = (cr) => {
-  log(`The game crashed (${cr.code}). ${cr.hint}`, 'err');
-  toast('THE GAME CRASHED · SEE REPORTS', true);
+window.hostCrash = async (cr) => {
+  log(`The game ${cr.atStart ? 'failed to start' : 'crashed'} (${cr.code}). ${cr.hint}`, 'err');
+  if (cr.dxvk && (cfg.edition || '').includes('REBORN')) {
+    // GPU Boost (DXVK) is the usual reason ROS Reborn won't start on a PC - turn it off by itself
+    const r = await window.api.engine('launcherset', { values: { gpuBoost: false } });
+    if (r && r.ok) {
+      cfg.noAutoDxvk = true; save();
+      recordChange('Launcher: GPU Boost (DXVK) turned off after a crash');
+      log('GPU Boost (DXVK) turned off - this PC\'s graphics don\'t run it well. Press PLAY again.', 'ok');
+      toast('GPU BOOST OFF · PRESS PLAY AGAIN', true);
+      lcur = await window.api.engine('launcherget'); renderLauncher();
+      return;
+    }
+  }
+  toast(cr.atStart ? 'THE GAME DID NOT START · SEE REPORTS' : 'THE GAME CRASHED · SEE REPORTS', true);
   $$('.tab').find((t) => t.dataset.page === 'report').click();
 };
 
@@ -781,7 +794,11 @@ $('#btnPlay').addEventListener('click', async () => {
   if (lastRun.launcher) { toast('BOOSTED · LAUNCHER ALREADY OPEN'); return; }
   if (cfg.autoLauncher && (cfg.edition || '').includes('REBORN')) {
     if (!lcur) lcur = await window.api.engine('launcherget');
-    if (lcur && lcur.found) await applyLauncher(recommendLauncher(cfg.lprof || 'best'), true);
+    if (lcur && lcur.found) {
+      const v = recommendLauncher(cfg.lprof || 'best');
+      v.gpuBoost = !!lcur.gpuBoost && !cfg.noAutoDxvk; // PLAY never switches DXVK on by itself
+      await applyLauncher(v, true);
+    }
   }
   const target = cfg.launcherExe || cfg.gameExe;
   const r = await window.api.launch(target);
