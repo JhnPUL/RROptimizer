@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.2.1"
+const AppVersion = "2.3.0"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -481,7 +481,15 @@ func main() {
 	}
 
 	// one copy at a time: a second start just shows the first window
-	if _, err := windows.CreateMutex(nil, false, utf16("ROSOptimizerLiteMutex")); errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+	mx, err := windows.CreateMutex(nil, false, utf16("ROSOptimizerLiteMutex"))
+	if strings.Contains(args, "--updated") { // after an update the old copy may still be closing
+		for i := 0; i < 40 && errors.Is(err, windows.ERROR_ALREADY_EXISTS); i++ {
+			windows.CloseHandle(mx)
+			time.Sleep(250 * time.Millisecond)
+			mx, err = windows.CreateMutex(nil, false, utf16("ROSOptimizerLiteMutex"))
+		}
+	}
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		if h, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(utf16("webview"))), uintptr(unsafe.Pointer(utf16(windowTitle)))); h != 0 {
 			pShowWindow.Call(h, swRestore)
 			pShowWindow.Call(h, swShow)
@@ -577,6 +585,9 @@ func main() {
 	go autoWatch()
 	go overlayThread()
 	go overlayPinger()
+	go cleanupOldExe()
+	go autoUpdateLoop()
+	justUpdated = strings.Contains(args, "--updated")
 
 	if strings.Contains(args, "--tray") {
 		hideWindow()
@@ -676,6 +687,7 @@ func bind() {
 	w.Bind("go_setAutoStart", setAutoStart)
 	w.Bind("go_getAutoStart", getAutoStart)
 	w.Bind("go_checkUpdate", checkUpdate)
+	w.Bind("go_applyUpdate", applyUpdate)
 	w.Bind("go_openUrl", func(u string) bool {
 		if strings.HasPrefix(u, "https://") {
 			_ = shellOpen(u, "", "")
@@ -684,7 +696,7 @@ func bind() {
 	})
 	w.Bind("go_appInfo", func() map[string]interface{} {
 		exe, _ := os.Executable()
-		return map[string]interface{}{"version": AppVersion, "exe": exe, "installed": isInstalledCopy(exe), "lite": true}
+		return map[string]interface{}{"version": AppVersion, "exe": exe, "installed": isInstalledCopy(exe), "lite": true, "justUpdated": justUpdated}
 	})
 	w.Bind("go_quit", func() bool { quitApp(); return true })
 	w.Bind("go_matchReport", matchReport)

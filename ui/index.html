@@ -252,7 +252,8 @@
           <p class="muted small">The optimizer waits in the system tray (bottom-right of the taskbar). Right-click its icon for Boost now, Auto mode and Quit.</p>
           <div class="ph" style="margin-top:18px">UPDATES <span class="fovstate" id="updState"></span></div>
           <p class="muted small" id="updText">Version —</p>
-          <div class="row"><button class="sbtn" id="updCheck">CHECK FOR UPDATES</button><button class="sbtn" id="updGet" style="display:none">DOWNLOAD UPDATE</button></div>
+          <label class="check"><input type="checkbox" id="optAutoUpdate"><span></span>Update automatically (never during a match)</label>
+          <div class="row"><button class="sbtn" id="updCheck">CHECK FOR UPDATES</button><button class="sbtn" id="updGet" style="display:none">UPDATE NOW</button></div>
         </div>
         <div class="panel">
           <div class="ph">IN-GAME OVERLAY</div>
@@ -273,7 +274,7 @@
           <div class="ph" style="margin-top:22px">RESET</div>
           <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
           <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
-          <p class="muted tiny">ROS Optimizer 2.2.1 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+          <p class="muted tiny">ROS Optimizer 2.3.0 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
         </div>
       </div>
     </section>
@@ -303,6 +304,15 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<div id="updScreen" class="upd-screen" hidden>
+  <div class="upd-box">
+    <div class="upd-title">UPDATING <b id="updVer"></b></div>
+    <div class="upd-bar"><i id="updBar"></i></div>
+    <div class="upd-msg" id="updMsg">Starting</div>
+    <div class="upd-hint">Just wait - ROS Optimizer restarts by itself.</div>
+    <button class="sbtn" id="updClose" hidden>CLOSE</button>
+  </div>
+</div>
 <script src="bridge.js"></script>
 <script src="bg.js"></script>
 <script src="app.js"></script>

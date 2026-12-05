@@ -1,7 +1,7 @@
 {
-  "version": "2.2.1",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.2.1.zip",
-  "sha256": "5951419557360c188047bc87cd5b327471adfcef1a59e20e7a6c50bfdf6efbb6",
-  "setupSha256": "fd90f350067b4e7b1ed71120bfd73873348853cabb0b5411930698f3d6049269",
-  "notes": "Smaller overlay: Small/Medium/Large sizes, shorter labels, PC stats and clock can be hidden."
+  "version": "2.3.0",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.3.0.zip",
+  "sha256": "f52232096587c3a3832b2abb107389aff494a8411ad23b22f5d7c7c4b9af9a32",
+  "setupSha256": "7bd8db6371af86017012212678d57dba59d4ecffd8582671977925f7602a7983",
+  "notes": "Updates now install inside the app: no more downloading. It never restarts during a match."
 }

@@ -346,3 +346,17 @@ select { flex: 1; min-width: 0; background: var(--panel2); color: var(--text); b
 .cmprow em.good { color: var(--g); } .cmprow em.bad { color: var(--r); }
 .cmphead span { font-size: 10px; text-align: right; }
 .cmphead span:first-child { text-align: left; }
+
+/* in-app update screen */
+.upd-screen { position: fixed; inset: 0; z-index: 9999; background: rgba(5,6,10,.88); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; }
+.upd-screen[hidden] { display: none; }
+.upd-box { width: 420px; padding: 28px 30px; background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--y); }
+.upd-title { font-family: var(--head); letter-spacing: 4px; font-size: 18px; margin-bottom: 18px; }
+.upd-title b { color: var(--y); }
+.upd-bar { height: 8px; background: rgba(255,255,255,.07); overflow: hidden; }
+.upd-bar i { display: block; height: 100%; width: 0; background: var(--y); transition: width .2s; }
+.upd-screen.err .upd-bar i { background: var(--r); }
+.upd-screen.ok .upd-bar i { background: var(--g); }
+.upd-msg { margin-top: 12px; font-size: 13px; }
+.upd-hint { margin-top: 6px; font-size: 11px; color: var(--muted); }
+.upd-box .sbtn { margin-top: 16px; }

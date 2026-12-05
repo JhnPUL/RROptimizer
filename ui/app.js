@@ -789,7 +789,7 @@ setInterval(pollRunning, 4000);
 /* ---------- auto mode, tray, updates (native host) ---------- */
 async function initHost() {
   const lite = !!window.api.lite;
-  ['#optAuto', '#optStartup', '#optTray'].forEach((id) => { $(id).closest('label').style.display = lite ? '' : 'none'; });
+  ['#optAuto', '#optStartup', '#optTray', '#optAutoUpdate'].forEach((id) => { $(id).closest('label').style.display = lite ? '' : 'none'; });
   if (!lite) { $('#updText').textContent = 'Auto mode and updates need ROS Optimizer 2.0.'; $('#updCheck').style.display = 'none'; return; }
   $('#optAuto').checked = !!cfg.autoMode;
   $('#optTray').checked = cfg.trayOnClose !== false;
@@ -798,6 +798,8 @@ async function initHost() {
   if (cfg.onTop) window.api.onTop(true);
   const info = (await window.api.appInfo()) || {};
   $('#updText').textContent = `Version ${info.version || '?'}${info.installed ? ' · installed' : ' · running without install'}`;
+  $('#optAutoUpdate').checked = cfg.autoUpdate !== false;
+  if (info.justUpdated) { toast('UPDATED TO ' + info.version + ' · READY'); log(`Updated to ${info.version}`, 'ok'); }
   checkUpdates(true);
 }
 $('#optAuto').addEventListener('change', (e) => { cfg.autoMode = e.target.checked; save(); toast(cfg.autoMode ? 'AUTO MODE ON · BOOSTS WHEN ROS STARTS' : 'AUTO MODE OFF'); });
@@ -812,11 +814,34 @@ async function checkUpdates(quiet) {
   if (r.newer) {
     $('#updState').textContent = 'UPDATE ' + r.latest; $('#updState').className = 'fovstate on';
     $('#updGet').style.display = ''; log(`Update available: ${r.latest}${r.notes ? ' - ' + r.notes : ''}`, 'ok');
-    if (quiet) toast('ROS OPTIMIZER ' + r.latest + ' IS OUT · SETTINGS > UPDATES');
+    if (quiet && cfg.autoUpdate === false) toast('ROS OPTIMIZER ' + r.latest + ' IS OUT · SETTINGS > UPDATE NOW');
   } else { $('#updState').textContent = 'UP TO DATE'; $('#updState').className = 'fovstate on'; if (!quiet) toast('YOU HAVE THE LATEST VERSION'); }
 }
 $('#updCheck').addEventListener('click', () => checkUpdates(false));
-$('#updGet').addEventListener('click', () => updInfo && updInfo.url && window.api.openUrl(updInfo.url));
+$('#updGet').addEventListener('click', () => startUpdate());
+$('#optAutoUpdate').addEventListener('change', (e) => { cfg.autoUpdate = e.target.checked; save(); toast(cfg.autoUpdate ? 'AUTO UPDATE ON' : 'AUTO UPDATE OFF'); });
+async function startUpdate() {
+  if (!window.api.applyUpdate) { if (updInfo && updInfo.url) window.api.openUrl(updInfo.url); return; }
+  showUpd('check', 0, 'Checking for the new version');
+  const ok = await window.api.applyUpdate();
+  if (ok === false) toast('UPDATE ALREADY RUNNING');
+}
+function showUpd(stage, pct, msg) {
+  const sc = $('#updScreen');
+  sc.hidden = false; sc.classList.toggle('err', stage === 'error'); sc.classList.toggle('ok', stage === 'restart' || stage === 'done');
+  $('#updVer').textContent = (updInfo && updInfo.latest) || '';
+  $('#updBar').style.width = (stage === 'error' ? 100 : pct) + '%';
+  $('#updMsg').textContent = stage === 'error' ? 'Update failed: ' + msg + '. Nothing was changed.' : msg;
+  $('#updClose').hidden = !(stage === 'error' || stage === 'done');
+}
+$('#updClose').addEventListener('click', () => { $('#updScreen').hidden = true; });
+// progress from the native updater
+window.hostUpdate = (stage, pct, msg) => {
+  if (stage === 'check' && $('#updScreen').hidden && cfg.autoUpdate === false) return;
+  showUpd(stage, pct, msg);
+  if (stage === 'error') log('Update failed: ' + msg, 'warn');
+};
+window.hostUpdateReady = (v) => { $('#updState').textContent = 'UPDATE ' + v + ' AFTER THIS MATCH'; };
 // calls from the native host
 window.hostLog = (m, c) => log(m, c);
 window.hostRefresh = () => { loadSys(); };
