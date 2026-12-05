@@ -203,6 +203,13 @@ function Find-Games {
         }
     }
 
+    # 6) launchers next to the game: e.g. D:\Games\RosReborn(2.0)\ (game) + D:\Games\RosReborn\ (launcher)
+    foreach ($gx in @($games.Values)) {
+        $parent = Split-Path $gx.Root -Parent
+        if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { continue }
+        Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Next to the game' }
+    }
+
     # prefer the 64-bit client
     $g = @($games.Values | Sort-Object @{ Expression = { if ($_.Exe -match '(?i)ros_?64\.exe$') { 0 } else { 1 } } }, @{ Expression = { if ($_.Source -eq 'Running now') { 0 } else { 1 } } })
     $l = @($launchers.Values | Sort-Object @{ Expression = { if ($_.Source -eq 'Running now') { 0 } else { 1 } } }, @{ Expression = { if ($_.Exe -match '(?i)\(x86\)') { 1 } else { 0 } } })

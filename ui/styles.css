@@ -366,3 +366,4 @@ select { flex: 1; min-width: 0; background: var(--panel2); color: var(--text); b
 .bench-steps { margin: 6px 0 0 18px; font-size: 13px; line-height: 1.7; }
 .mtag { font-size: 10px; letter-spacing: 1px; padding: 1px 6px; margin-left: 8px; border: 1px solid var(--line); color: var(--muted); font-family: var(--head); }
 .mtag.on { color: var(--y); border-color: var(--y); }
+.sbtn.hot { border-color: var(--y); color: var(--y); }

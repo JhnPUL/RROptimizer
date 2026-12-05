@@ -165,6 +165,10 @@ async function detectGame(manual) {
   setBusy(true, 'Scanning');
   const r = await window.api.engine('detect');
   setBusy(false, 'Ready');
+  if (!r || r.ok === false) {
+    log(`The optimizer's engine (PowerShell) did not answer: ${(r && r.msg) || 'no reply'}. Antivirus or a Windows policy may be blocking it. Go to SYSTEM > COPY FOR DISCORD and send it.`, 'err');
+    toast('ENGINE BLOCKED? · SYSTEM > COPY FOR DISCORD', true);
+  }
   detected = { editions: asList(r && r.editions), games: asList(r && r.games), launchers: asList(r && r.launchers) };
   const eds = detected.editions;
   if (eds.length) {
@@ -736,6 +740,31 @@ async function runSelfCheck() {
 }
 $('#chkRun').addEventListener('click', runSelfCheck);
 $('#chkLogs').addEventListener('click', () => window.api.openLogs && window.api.openLogs());
+// short report that fits in one Discord message (2000 characters)
+function copyText(t) {
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok;
+}
+async function discordReport() {
+  if (!lastChecks.length) await runSelfCheck();
+  const info = (window.api.appInfo && (await window.api.appInfo())) || {};
+  const L = [`ROS Optimizer ${info.version || '?'} report`];
+  if (sys) L.push(`Win ${sys.Build} | ${sys.Cpu} | ${(sys.Gpus || []).map((g) => g.Name).join(' + ')} | ${sys.RamGB} GB`);
+  L.push(`Version: ${cfg.edition || 'none'}`, `Game: ${cfg.gameExe || 'NOT FOUND'}`, `Launcher: ${cfg.launcherExe || 'NOT FOUND'}`);
+  if (detected.editions && detected.editions.length) L.push('Found: ' + detected.editions.map((e) => `${e.Name} [${e.Exe ? 'game' : 'NO GAME'}, ${e.Launcher ? 'launcher' : 'NO LAUNCHER'}]`).join('; '));
+  const probs = lastChecks.filter((c) => c.status !== 'ok');
+  L.push(probs.length ? 'Checks: ' + probs.map((c) => `${c.status.toUpperCase()} ${c.name}: ${c.detail}`).join(' / ') : 'Checks: all ok');
+  const tail = ((await window.api.logTail(40)) || '').split(/\r?\n/).filter((l) => /WARN|ERROR|launch|engine|update|crash|start/i.test(l)).slice(-12).map((l) => l.slice(0, 160));
+  if (tail.length) L.push('Log:', ...tail);
+  let t = L.join('\n'); if (t.length > 1880) t = t.slice(0, 1880) + '…';
+  return '```\n' + t + '\n```';
+}
+async function copyReport() {
+  const t = await discordReport();
+  if (copyText(t)) { toast('REPORT COPIED · PASTE IT IN DISCORD'); log('Report copied - paste it in Discord (Ctrl+V).', 'ok'); }
+  else { toast('COULD NOT COPY · USE EXPORT REPORT', true); }
+}
+$('#chkCopy').addEventListener('click', copyReport);
 $('#chkExport').addEventListener('click', async () => {
   if (!lastChecks.length) await runSelfCheck();
   const info = (window.api.appInfo && (await window.api.appInfo())) || {};
@@ -812,7 +841,16 @@ $('#btnPlay').addEventListener('click', async () => {
       })(), 8000);
     }
     // 3) start it - even if it seems open (that brings an open launcher to the front)
-    const targets = [cfg.launcherExe, cfg.gameExe].filter(Boolean);
+    const needsLauncher = /REBORN|APEX/.test(cfg.edition || '') || /reborn/i.test(cfg.gameExe || '');
+    if (needsLauncher && !cfg.launcherExe) {
+      log('The launcher was not found. ROS Reborn only starts through its launcher - choose RosReborn.exe.', 'warn');
+      toast('WHERE IS THE ROS LAUNCHER? · CHOOSE IT', true);
+      const p = await window.api.pickExe('Choose the ROS launcher (RosReborn.exe)');
+      if (!p) { log('No launcher chosen - open SETTINGS > Game to set it.', 'err'); return; }
+      cfg.launcherExe = p; cfg.launcherManual = true; save(); renderGame();
+    }
+    // the game program alone can't start ROS Reborn, so only fall back to it for other versions
+    const targets = (needsLauncher ? [cfg.launcherExe] : [cfg.launcherExe, cfg.gameExe]).filter(Boolean);
     let started = null, lastErr = '';
     for (const t of targets) {
       const r = await window.api.launch(t);
@@ -820,7 +858,7 @@ $('#btnPlay').addEventListener('click', async () => {
       lastErr = (r && r.msg) || 'could not start';
       log(`Could not start ${t}: ${lastErr}`, 'warn');
     }
-    if (!started) { toast('COULD NOT START THE GAME · ' + lastErr.toUpperCase(), true); return; }
+    if (!started) { toast('COULD NOT START THE GAME · ' + lastErr.toUpperCase(), true); log('Could not start the game. SYSTEM > COPY FOR DISCORD and send it to get help.', 'err'); return; }
     log('Starting ' + started, 'ok');
     setBusy(false, 'Launching');
     toast('LAUNCHING ' + (cfg.edition || 'ROS') + ' · GLHF');
@@ -831,7 +869,7 @@ $('#btnPlay').addEventListener('click', async () => {
       const r = await window.api.running([cfg.gameExe, cfg.launcherExe]);
       if (r[cfg.gameExe] || r[cfg.launcherExe]) { window.api.log && window.api.log('INFO', 'launch ok: ' + started); return; }
     }
-    log(`${started} did not open. If Windows asked for permission, allow it. Otherwise check SETTINGS > Game (the path may be wrong) or open the launcher yourself once.`, 'err');
+    log(`${started} did not open. If Windows asked for permission, allow it. Otherwise check SETTINGS > Game (the path may be wrong), or SYSTEM > COPY FOR DISCORD and send it.`, 'err');
     toast('THE LAUNCHER DID NOT OPEN · SEE LOG', true);
     window.api.log && window.api.log('WARN', 'launch did not open: ' + started);
   } finally { playing = false; }
