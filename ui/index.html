@@ -175,6 +175,13 @@
     <!-- REPORTS -->
     <section class="page" id="page-report">
       <div class="pagehead"><h2>MATCH <b>REPORTS</b></h2><button class="link" id="reportRefresh">REFRESH</button></div>
+      <div class="sysgrid" style="margin-bottom:16px">
+        <div class="panel"><div class="ph">SUGGESTIONS FOR YOU</div><ul class="recs" id="sugList"><li class="muted">Play a few matches to get suggestions.</li></ul></div>
+        <div class="panel">
+          <div class="ph">BEFORE vs AFTER <select id="cmpSel" class="cmpsel"></select></div>
+          <div id="cmpBox"><div class="muted">Needs matches before and after a change.</div></div>
+        </div>
+      </div>
       <div class="netgrid">
         <div class="panel">
           <div class="ph">LAST MATCHES <span class="fovstate" id="repState"></span></div>
@@ -219,6 +226,12 @@
         <div class="panel"><div class="ph">HARDWARE</div><div class="specs" id="specs"></div></div>
         <div class="panel"><div class="ph">TIPS FOR THIS PC</div><ul class="recs" id="recs"></ul></div>
       </div>
+      <div class="panel" style="margin-top:16px">
+        <div class="ph">SELF-CHECK <span class="fovstate" id="chkState">NOT RUN</span></div>
+        <p class="muted small">Tests every part of the optimizer on this PC. If something is wrong on a friend's PC, ask them for the exported report.</p>
+        <div class="row"><button class="sbtn" id="chkRun">RUN SELF-CHECK</button><button class="sbtn" id="chkExport">EXPORT REPORT</button><button class="sbtn" id="chkLogs">OPEN LOG FOLDER</button></div>
+        <div class="checks" id="chkList"></div>
+      </div>
     </section>
 
     <!-- SETTINGS -->
@@ -242,6 +255,13 @@
           <div class="row"><button class="sbtn" id="updCheck">CHECK FOR UPDATES</button><button class="sbtn" id="updGet" style="display:none">DOWNLOAD UPDATE</button></div>
         </div>
         <div class="panel">
+          <div class="ph">IN-GAME OVERLAY</div>
+          <label class="check"><input type="checkbox" id="optOverlay"><span></span>Show the overlay (ping, jitter, loss, CPU, GPU, RAM, time)</label>
+          <label class="check"><input type="checkbox" id="optOverlayGame"><span></span>Only while ROS is running</label>
+          <label class="fld">POSITION<div class="pathrow"><select id="optOverlayCorner"><option value="bl">Bottom left</option><option value="br">Bottom right</option><option value="tl">Top left</option><option value="tr">Top right</option><option value="tc">Top center (under the compass)</option></select></div></label>
+          <p class="muted small">Press <b>Ctrl + Shift + H</b> anytime to show or hide it. It sits on top of the game and never touches it. Works when ROS runs borderless or windowed, not in exclusive fullscreen. For FPS, turn on the game's own "Display FPS".</p>
+        </div>
+        <div class="panel">
           <div class="ph">ON PLAY</div>
           <label class="check"><input type="checkbox" id="optMinimize"><span></span>Minimize optimizer when the game starts</label>
           <label class="check"><input type="checkbox" id="optOnTop"><span></span>Keep optimizer on top of the launcher</label>
@@ -250,7 +270,7 @@
           <div class="ph" style="margin-top:22px">RESET</div>
           <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
           <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
-          <p class="muted tiny">ROS Optimizer 2.1.1 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+          <p class="muted tiny">ROS Optimizer 2.2 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
         </div>
       </div>
     </section>

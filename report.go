@@ -273,7 +273,13 @@ func crashes() interface{} {
 		Hint string `json:"hint"`
 	}
 	var list []crash
+	type toggle struct {
+		Unix int64 `json:"unix"`
+		On   bool  `json:"on"`
+	}
+	var dxvkEv []toggle
 	dxvk := false
+	seen := false
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 1<<20), 4<<20)
 	for sc.Scan() {
@@ -282,11 +288,20 @@ func crashes() interface{} {
 			continue
 		}
 		msg := m[2]
+		was := dxvk
 		if boostOn.MatchString(msg) {
 			dxvk = true
 		} else if boostOf.MatchString(msg) {
 			dxvk = false
+		} else {
+			goto exits
 		}
+		if seen && was != dxvk {
+			t, _ := time.Parse(time.RFC3339Nano, m[1])
+			dxvkEv = append(dxvkEv, toggle{Unix: t.Unix(), On: dxvk})
+		}
+		seen = true
+	exits:
 		if e := exitRe.FindStringSubmatch(msg); e != nil {
 			t, _ := time.Parse(time.RFC3339Nano, m[1])
 			c := crash{Time: t.Local().Format("Jan 2, 3:04 PM"), Unix: t.Unix(), Code: e[1], What: e[2], DXVK: dxvk}
@@ -311,7 +326,10 @@ func crashes() interface{} {
 	if len(list) > 10 {
 		list = list[:10]
 	}
-	return map[string]interface{}{"ok": true, "found": true, "crashes": list}
+	if dxvkEv == nil {
+		dxvkEv = []toggle{}
+	}
+	return map[string]interface{}{"ok": true, "found": true, "crashes": list, "dxvk": dxvkEv, "dxvkOn": dxvk}
 }
 
 // a crash in the last 2 minutes, for the auto watcher

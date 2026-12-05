@@ -1,62 +1,88 @@
 # ROS Optimizer (RROptimizer)
 
-**[Download the latest version](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.1.1.zip)** - unzip it and run the Setup. Windows may say "Windows protected your PC": click More info > Run anyway.
+A launcher-style PC optimizer made only for **Rules of Survival** - ROS Reborn, ROS Origin, ROS Apex and the Steam version.
+
+**[Download v2.2.0](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.2.0.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
+Windows may say "Windows protected your PC" because the app is not code-signed yet: click **More info > Run anyway**. You can check the file first, see [Is it safe?](#is-it-safe).
+
+![ROS Optimizer demo](docs/demo.gif)
 
 ## What it does
 
-- **Boost**: fast GPU for the game, best power plan, Game Mode, no Game Bar recording, fast CPU cores only, closes apps you pick - all undoable.
-- **Launcher**: reads the ROS Reborn launcher settings and applies the best ones for your PC (DXVK, FPS cap, Smooth mode, skins).
-- **Network**: live ping and jitter to the game server, Wi-Fi check, Fix Jitter.
-- **Clean**: frees space safely (temp, shader cache, crash dumps) and shows what else is big.
-- **Reports**: your last matches (placement, kills, ping, jitter, spikes) and a crash guard.
-- **Share**: save your sensitivities and settings as a `.rosprofile` for your clan.
-- **Auto mode**: waits in the tray, boosts when ROS starts and relaxes when it closes.
+| | |
+|---|---|
+| **Boost** | Forces the game onto your fast graphics card, best power plan, Game Mode on, Game Bar recording off, keeps ROS on the fast CPU cores, Wi-Fi at full power, pauses downloaders, closes apps you pick. Everything can be undone. |
+| **Launcher** | Reads the ROS Reborn launcher settings and picks the best ones for your PC (DXVK, FPS cap, Smooth mode, other players' skins). |
+| **Network** | Live ping and jitter to the game server, Wi-Fi band and signal check, one-click Fix Jitter. |
+| **Clean** | Frees space safely (temp files, shader caches, crash dumps, old logs) and shows what else is filling your drive. |
+| **Reports** | Your last matches (placement, kills, ping, jitter, spikes), before/after comparison of changes, suggestions, and a crash guard that explains crashes. |
+| **Share** | Save your sensitivities, controls, graphics and launcher settings as a `.rosprofile` for your clan. |
+| **Overlay** | Small click-through box on top of the game: ping, jitter, loss, CPU, GPU, RAM, time. `Ctrl+Shift+H`. |
+| **Auto mode** | Waits in the tray, boosts when ROS starts and relaxes when it closes. `Ctrl+Shift+O` shows the app anytime. |
+| **Self-check** | Tests every part on your PC and exports a report you can send when something goes wrong. Clanmates: see [docs/TESTING.md](docs/TESTING.md). |
 
-A launcher-style PC optimizer made only for **Rules of Survival** (ROS Reborn, ROS Origin, ROS Apex, Steam).
-Native Windows app: a Go host + the Windows WebView2 browser engine, ~8 MB, no installer needed (it installs itself).
+| Home | Launcher |
+|---|---|
+| ![Home](docs/home.png) | ![Launcher](docs/launcher.png) |
+| **Network** | **Reports** |
+| ![Network](docs/network.png) | ![Reports](docs/reports.png) |
+| **Clean** | **Self-check** |
+| ![Clean](docs/clean.png) | ![Self-check](docs/selfcheck.png) |
 
-## Build it (on Windows)
+## Is it safe?
+
+- **It never touches the game program or its memory.** It changes Windows settings, the game's own settings files and the ROS Reborn launcher's settings file - things you could change yourself. The overlay is a separate window drawn on top of the screen.
+- **Everything is undoable**: Settings > Undo all tweaks, or uninstall it (Windows Settings > Apps), which undoes the tweaks first. Settings files are backed up before they are changed.
+- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.2.0.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
+
+## How it works
+
+- **Go host** (`main.go`, `engine.go`, `report.go`, `overlay.go`, `install.go`): a native Windows window using the built-in **WebView2** browser engine, plus the tray icon, hotkeys, Auto mode watcher, ping, overlay and self-installer. ~8 MB, no Electron.
+- **PowerShell engine** (`engine/engine.ps1`): the Windows work - game detection, system info, boosts and undo, launcher settings, network checks, cleaner, profiles. Two engines stay running in the background so actions answer in milliseconds instead of starting PowerShell every time.
+- **UI** (`ui/`): HTML/CSS/JS - `app.js` logic, `styles.css` look, `bridge.js` connects to the Go host.
+- **Data the app reads**: the game's own log for match reports, the ROS Reborn launcher's log for crashes and DXVK history.
+
+## Build it (Windows)
 
 1. Install **Go 1.24+** from https://go.dev/dl/
-2. Double-click `build.bat`, or run in this folder:
+2. Double-click `build.bat`, or run:
 
 ```
 go build -mod=vendor -trimpath -ldflags "-s -w -H windowsgui" -o "ROS Optimizer.exe" .
 ```
 
-Everything it needs is in `vendor/` (no internet needed to build).
+Everything it needs is in `vendor/` (no internet needed).
+
+### Code signing (optional)
+
+Signing removes the "Windows protected your PC" warning and most antivirus flags. You need a code-signing certificate. Options: **Certum Open Source Code Signing** (cheap, for open-source projects), **SignPath.io** (free for open-source projects), or **Azure Trusted Signing** (monthly fee). With a `.pfx` certificate, set two variables before running `build.bat` and it signs the exe automatically:
+
+```
+set SIGN_PFX=C:\path\to\cert.pfx
+set SIGN_PASS=your-password
+build.bat
+```
+
+(`signtool.exe` comes with the Windows SDK.)
+
+## Publish a new version
+
+1. Change `AppVersion` in `main.go` and build.
+2. Zip the exe as `releases/ROS-Optimizer-X.Y.Z.zip` and add its SHA-256 to `releases/SHA256SUMS.txt`.
+3. Update `latest.json` (`version`, `url`, `sha256`, `notes`). Installed copies see the update in Settings > Updates.
 
 ## Project layout
 
 | Path | What it is |
 |---|---|
-| `main.go` | Native host: window, tray icon, Ctrl+Shift+O hotkey, Auto mode watcher, ping, file dialogs, start-with-Windows, update check. Exposes `go_*` / `ui_*` functions to the UI. |
-| `install.go` | Self-installer / updater / uninstaller (per-user, `%LOCALAPPDATA%\Programs\ROS Optimizer`, Start menu + desktop shortcuts, Windows "Installed apps" entry). |
-| `report.go` | Match reports (reads the game's `local_update\logs\new_ros_logon.jsonl`) and crash guard (reads the launcher's `launcher.log`). |
-| `engine/engine.ps1` | PowerShell engine that does the Windows work: game detection, system info, boosts + undo, launcher settings, network, space cleaner, settings profiles. Called as `engine.ps1 -Action <name> -Data <base64 json>`. |
-| `ui/` | The whole interface (HTML/CSS/JS). `app.js` = logic, `bridge.js` = connects the UI to the native host, `bg.js` = animated background, `styles.css` = look. |
-| `assets/` | Icon (`icon.ico`, `icon.png`). |
-| `app.manifest`, `rsrc_windows_amd64.syso` | Windows manifest (DPI awareness, no admin) + icon compiled into the exe. |
-| `vendor/` | Libraries: `jchv/go-webview2` (patched, see below), `fyne.io/systray`, `golang.org/x/sys`. |
-
-## Common changes
-
-- **Version**: `AppVersion` in `main.go` (the installer compares it).
-- **Update check**: `UpdateURL` in `main.go` points to `latest.json` in this repo. To publish a version: bump `AppVersion`, build, put the zip in `releases/`, and update `latest.json`. Format: `{"version":"2.2.0","url":"https://...","notes":"..."}`, or at build time: `-ldflags "-X main.UpdateURL=https://..."`.
-- **Colors / look**: CSS variables at the top of `ui/styles.css` (`--y` yellow, `--o` orange).
-- **New Windows tweak**: add it to the `optimize` and `undo` actions in `engine/engine.ps1` (use `Set-Tracked` so Undo can restore it), then add a toggle to `TOGGLES` in `ui/app.js`.
-- **New icon**: replace `assets/icon.ico`, then rebuild the `.syso` with [rsrc](https://github.com/akavel/rsrc):
-  `rsrc -manifest app.manifest -ico assets/icon.ico -arch amd64 -o rsrc_windows_amd64.syso`
-
-## Library patch
-
-`vendor/github.com/jchv/go-webview2/webview.go` has two small changes:
-1. UI calls whose name does not start with `ui_` run in the background, so slow PowerShell work never freezes the window.
-2. `MessageHook` lets the app handle window messages first (hotkey, close-to-tray).
-
-## Where it keeps data
-
-- `%LOCALAPPDATA%\ROS-Optimizer\` — `config.json`, `undo.json` (original Windows values), `backups\` (settings before a profile import), `webview\`.
-- Windows changes it can make (all undoable): GPU preference for the game, power plan, Game Bar capture, Game Mode, fullscreen optimizations, Wi-Fi power saving. Plus the game's own settings files and the ROS Reborn launcher's `launcher.json` (backed up first).
+| `main.go` | Window, tray, hotkeys, Auto mode, bindings for the UI |
+| `engine.go` | Pool of always-running PowerShell engines |
+| `engine/engine.ps1` | The Windows work (called as `-Action <name>`, or `-Action serve` for the pool) |
+| `report.go` | Match reports, crash guard, DXVK history |
+| `overlay.go` | In-game overlay window |
+| `install.go` | Self-installer, updater, uninstaller |
+| `log.go` | Error log: `%LOCALAPPDATA%\ROS-Optimizer\logs\rosopt.log` |
+| `ui/` | The interface |
+| `vendor/` | Libraries: `jchv/go-webview2` (patched: background calls + message hook), `fyne.io/systray`, `golang.org/x/sys` |
 
 Made by GARU (DMN | #R Garu). Not affiliated with NetEase or any ROS server.

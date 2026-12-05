@@ -747,6 +747,7 @@ function Restore-RosBackup([string]$exe) {
 }
 
 # ---------------- actions ----------------
+function Invoke-Action([string]$Action) {
 switch ($Action) {
     'detect'  { Emit (Find-Games) }
     'sysinfo' { Emit (Get-SysInfo) }
@@ -948,5 +949,57 @@ switch ($Action) {
     }
     'profilerestore-admin' { try { Emit (Restore-RosBackup "$($P.gameExe)") } catch { Emit @{ ok = $false; msg = $_.Exception.Message } } }
 
+
+    'hello' { Emit @{ ok = $true; ps = "$($PSVersionTable.PSVersion)" } }
+    'selftest' {
+        $r = [ordered]@{ ok = $true }
+        $r.ps = "$($PSVersionTable.PSVersion)"
+        $r.admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $r.dataWritable = $false; try { $t = Join-Path $DataDir 'selftest.tmp'; Set-Content -LiteralPath $t -Value 'ok'; Remove-Item -LiteralPath $t -Force; $r.dataWritable = $true } catch { }
+        $r.wmi = $false; try { $null = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; $r.wmi = $true } catch { }
+        $r.powercfg = [bool](Get-ActiveScheme)
+        $r.netsh = $false; try { $null = netsh wlan show interfaces 2>$null; $r.netsh = $true } catch { }
+        $exe = "$($P.gameExe)"
+        $r.gameFound = [bool]($exe -and (Test-Path -LiteralPath $exe))
+        $docs = Get-GameDocs $exe
+        $r.gameSettings = [bool]($docs -and (Test-Path -LiteralPath (Join-Path $docs 'basic_settings.txt')))
+        $r.gameSettingsWritable = [bool]($r.gameSettings -and (Test-Writable (Join-Path $docs 'basic_settings.txt')))
+        $r.launcherFile = Test-Path -LiteralPath $LauncherFile
+        $r.undoState = Test-Path -LiteralPath $StateFile
+        $d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" -ErrorAction SilentlyContinue
+        $r.freeGB = $(if ($d) { [math]::Round($d.FreeSpace / 1GB, 1) } else { $null })
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+        $r.os = "$($os.Caption) $($os.Version)"
+        Emit $r
+    }
     default { Emit @{ ok = $false; msg = "Unknown action $Action" } }
 }
+}
+
+# ---------------- run ----------------
+# serve: stay running and answer requests on stdin ("<id> <action> <base64 data>"), one JSON line back each
+if ($Action -eq 'serve') {
+    try { [Console]::InputEncoding = [Text.Encoding]::UTF8 } catch { }
+    while ($true) {
+        $line = [Console]::In.ReadLine()
+        if ($null -eq $line) { break }
+        $parts = @($line -split ' ', 3)
+        if ($parts.Count -lt 2) { continue }
+        $id = $parts[0]
+        $script:Data = $(if ($parts.Count -gt 2) { $parts[2].Trim() } else { '' })
+        $script:P = $null
+        if ($script:Data) { try { $script:P = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:Data)) | ConvertFrom-Json } catch { $script:P = $null } }
+        $res = $null
+        try {
+            $outs = @(Invoke-Action $parts[1])
+            $j = $outs | Where-Object { "$_".StartsWith('@@JSON@@') } | Select-Object -Last 1
+            $res = $(if ($j) { "$j".Substring(8) } else { '{"ok":false,"msg":"No result"}' })
+        } catch {
+            $res = ConvertTo-Json -InputObject @{ ok = $false; msg = $_.Exception.Message } -Compress
+        }
+        [Console]::Out.WriteLine("@@R@@$id@@$res")
+        [Console]::Out.Flush()
+    }
+    exit
+}
+Invoke-Action $Action

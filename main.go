@@ -4,9 +4,7 @@
 package main
 
 import (
-	"bytes"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +29,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.1.1"
+const AppVersion = "2.2.0"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -156,33 +154,7 @@ func writeConfig(m map[string]interface{}) {
 func cfgBool(m map[string]interface{}, k string) bool  { v, _ := m[k].(bool); return v }
 func cfgStr(m map[string]interface{}, k string) string { v, _ := m[k].(string); return v }
 
-// ---------------- engine (PowerShell) ----------------
 var jsonMarker = []byte("@@JSON@@")
-
-func runEngine(action string, data interface{}) interface{} {
-	args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", enginePS, "-Action", action}
-	if data != nil {
-		b, _ := json.Marshal(data)
-		args = append(args, "-Data", base64.StdEncoding.EncodeToString(b))
-	}
-	out, err := hiddenCmd("powershell.exe", args...).Output()
-	i := bytes.LastIndex(out, jsonMarker)
-	if i < 0 {
-		msg := strings.TrimSpace(string(out))
-		if err != nil && msg == "" {
-			msg = err.Error()
-		}
-		if len(msg) > 400 {
-			msg = msg[:400]
-		}
-		return map[string]interface{}{"ok": false, "msg": "Engine: " + msg}
-	}
-	var v interface{}
-	if e := json.Unmarshal(bytes.TrimSpace(out[i+len(jsonMarker):]), &v); e != nil {
-		return map[string]interface{}{"ok": false, "msg": "Bad engine output"}
-	}
-	return v
-}
 
 // ---------------- processes ----------------
 func runningNames() map[string]bool {
@@ -354,10 +326,12 @@ func autoWatch() {
 		c := readConfig()
 		exe := cfgStr(c, "gameExe")
 		if exe == "" {
+			overlayApply(false)
 			continue
 		}
 		names := runningNames()
 		on := names[strings.ToLower(filepath.Base(exe))]
+		overlayApply(on)
 		autoMu.Lock()
 		was := gameWasOn
 		gameWasOn = on
@@ -366,6 +340,7 @@ func autoWatch() {
 			go func() { // crash guard: did the game crash instead of closing normally?
 				time.Sleep(4 * time.Second)
 				if cr := recentCrash(); cr != nil {
+					logf("WARN", "game crashed: %v %v", cr["code"], cr["hint"])
 					b, _ := json.Marshal(cr)
 					systray.SetTooltip("ROS Optimizer - the game crashed")
 					eval(fmt.Sprintf("window.hostCrash && window.hostCrash(%s)", b))
@@ -378,6 +353,7 @@ func autoWatch() {
 		}
 		if on && !was {
 			jsLog("Auto mode: ROS started.", "ok")
+			logf("INFO", "auto mode: game started, boosting")
 			boostNow("Auto mode")
 			if cfgBool(c, "priority") {
 				t, _ := c["toggles"].(map[string]interface{})
@@ -529,6 +505,9 @@ func main() {
 	if b, err := files.ReadFile("assets/icon.ico"); err == nil {
 		_ = os.WriteFile(filepath.Join(dataDir, "icon.ico"), b, 0644)
 	}
+	exePath, _ := os.Executable()
+	logf("INFO", "ROS Optimizer %s started (%s)", AppVersion, exePath)
+	go runEngine("hello", nil) // warm up the engine while the window loads
 
 	// UI served from memory on a private local port
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -569,7 +548,11 @@ func main() {
 		}
 		switch msg {
 		case wmHotkey:
-			toggleWindow()
+			if wp == 2 {
+				go toggleOverlay()
+			} else {
+				toggleWindow()
+			}
 			return 0, true
 		case wmClose:
 			if !quitting && cfgBool(readConfig(), "trayOnClose") {
@@ -582,6 +565,7 @@ func main() {
 		return 0, false
 	}
 	pRegisterHotKey.Call(hwnd, 1, 0x0002|0x0004|0x4000, 'O') // Ctrl+Shift+O, no repeat
+	pRegisterHotKey.Call(hwnd, 2, 0x0002|0x0004|0x4000, 'H') // Ctrl+Shift+H: overlay
 
 	bind()
 
@@ -591,6 +575,8 @@ func main() {
 		systray.Run(trayReady, func() {})
 	}()
 	go autoWatch()
+	go overlayThread()
+	go overlayPinger()
 
 	if strings.Contains(args, "--tray") {
 		hideWindow()
@@ -599,6 +585,8 @@ func main() {
 	w.Run()
 	quitting = true
 	systray.Quit()
+	stopEngines()
+	logf("INFO", "ROS Optimizer closed")
 }
 
 func trayReady() {
@@ -700,6 +688,18 @@ func bind() {
 	})
 	w.Bind("go_quit", func() bool { quitApp(); return true })
 	w.Bind("go_matchReport", matchReport)
+	w.Bind("go_overlayApply", func() bool { overlayApply(gameWasOn); ovPost(wmApp+2, 0); return true })
+	w.Bind("go_log", func(level, msg string) bool { logf(level, "UI: %s", msg); return true })
+	w.Bind("go_logTail", func(n int) string { return logTail(n) })
+	w.Bind("go_saveReport", func(name, text string) interface{} {
+		p := filepath.Join(desktopDir(), name)
+		if err := os.WriteFile(p, []byte(strings.ReplaceAll(text, "\n", "\r\n")), 0644); err != nil {
+			return map[string]interface{}{"ok": false, "msg": err.Error()}
+		}
+		_ = hiddenCmd("explorer.exe", "/select,", p).Start()
+		return map[string]interface{}{"ok": true, "path": p}
+	})
+	w.Bind("go_openLogs", func() bool { _ = shellOpen(filepath.Dir(logPath()), "", ""); return true })
 	w.Bind("go_crashes", crashes)
 	w.Bind("go_pickSave", func(name string) interface{} { return fileDialog(true, name) })
 	w.Bind("go_pickOpen", func() interface{} { return fileDialog(false, "") })

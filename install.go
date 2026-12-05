@@ -151,6 +151,7 @@ func uninstall() {
 		enginePS = filepath.Join(dataDir, "engine.ps1")
 		_ = os.WriteFile(enginePS, b, 0644)
 		runEngine("undo", nil)
+		stopEngines()
 	}
 	setAutoStart(false)
 	for _, p := range []string{programsDir(), desktopDir()} {

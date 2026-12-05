@@ -27,6 +27,11 @@
     appInfo: call('go_appInfo', 0),
     quit: call('go_quit', 0),
     matchReport: call('go_matchReport', 1),
+    log: call('go_log', 2),
+    overlayApply: call('go_overlayApply', 0),
+    logTail: async (n) => (await call('go_logTail', 1)(n)) || '',
+    saveReport: call('go_saveReport', 2),
+    openLogs: call('go_openLogs', 0),
     crashes: call('go_crashes', 0),
     pickSave: call('go_pickSave', 1),
     pickOpen: call('go_pickOpen', 0),
@@ -38,4 +43,7 @@
     if (e.target.closest('.drag, .logo')) { e.preventDefault(); call('ui_drag', 0)(); }
   });
   document.documentElement.classList.add('lite');
+  // send UI errors to the log file
+  window.addEventListener('error', (e) => window.api.log('ERROR', `${e.message} @ ${e.filename}:${e.lineno}`));
+  window.addEventListener('unhandledrejection', (e) => window.api.log('ERROR', 'promise: ' + (e.reason && (e.reason.message || e.reason))));
 })();

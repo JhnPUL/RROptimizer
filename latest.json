@@ -1,5 +1,7 @@
 {
-  "version": "2.1.1",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.1.1.zip",
-  "notes": "Update check now works. Space cleaner, match reports, crash guard and settings profiles from 2.1."
+  "version": "2.2.0",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.2.0.zip",
+  "sha256": "2f8bfbbb00103b0e599e6ad09a6e5d00bb679e0314ca40cf8b99868f3d6a2d9e",
+  "setupSha256": "4329292b73387096d8fd7cd4c60002c9075e939a4a63970ec16d72080c8e6835",
+  "notes": "In-game overlay, self-check, error log, before/after compare, suggestions, faster engine."
 }
