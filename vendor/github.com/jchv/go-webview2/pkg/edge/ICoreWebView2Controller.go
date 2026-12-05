@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/jchv/go-webview2/internal/w32"
@@ -124,6 +125,19 @@ func (i *ICoreWebView2Controller) MoveFocus(reason uintptr) error {
 	_, _, err = i.vtbl.MoveFocus.Call(
 		uintptr(unsafe.Pointer(i)),
 		uintptr(reason),
+	)
+	if err != windows.ERROR_SUCCESS {
+		return err
+	}
+	return nil
+}
+
+// PutZoomFactor scales the whole page like browser zoom (patched in for ROS Optimizer).
+// The Go Windows syscall path also copies the first args into XMM registers, so a double works here.
+func (i *ICoreWebView2Controller) PutZoomFactor(z float64) error {
+	_, _, err := i.vtbl.PutZoomFactor.Call(
+		uintptr(unsafe.Pointer(i)),
+		uintptr(math.Float64bits(z)),
 	)
 	if err != windows.ERROR_SUCCESS {
 		return err

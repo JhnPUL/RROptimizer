@@ -497,3 +497,16 @@ func (w *webview) Bind(name string, f interface{}) error {
 
 	return nil
 }
+
+// SetZoom scales the page (1.0 = normal). Patched in for ROS Optimizer.
+func SetZoom(wv WebView, z float64) bool {
+	w, ok := wv.(*webview)
+	if !ok {
+		return false
+	}
+	c, ok := w.browser.(*edge.Chromium)
+	if !ok || c.GetController() == nil {
+		return false
+	}
+	return c.GetController().PutZoomFactor(z) == nil
+}

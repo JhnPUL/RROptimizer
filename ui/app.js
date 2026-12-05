@@ -752,7 +752,7 @@ $('#chkExport').addEventListener('click', async () => {
 });
 
 /* ---------- optimize (with overlay) ---------- */
-async function optimize() {
+async function optimize(fromPlay) {
   setBusy(true, 'Boosting');
   const ov = $('#overlay'); const steps = $('#ovSteps');
   steps.innerHTML = ''; ov.className = 'overlay show'; $('#ovTitle').textContent = 'BOOSTING';
@@ -762,7 +762,7 @@ async function optimize() {
     window.api.engine('optimize', {
       gameExe: cfg.gameExe, gpu: !!t.gpu && toggleAvailable('gpu'), power: !!t.power, gamebar: !!t.gamebar,
       gamemode: !!t.gamemode, fso: !!t.fso, temp: !!t.temp, pcores: !!t.pcores && toggleAvailable('pcores'), wifi: !!t.wifi && toggleAvailable('wifi'), downloaders: !!t.downloaders, close: cfg.close || [],
-      timer: !!t.timer, memclean: !!t.memclean, allowAdmin: true
+      timer: !!t.timer, memclean: !!t.memclean, allowAdmin: !fromPlay
     }),
     sleep(900)
   ]);
@@ -786,27 +786,55 @@ async function optimize() {
   return r && r.ok;
 }
 $('#btnOptimize').addEventListener('click', async () => { if (!busy) await optimize(); });
+const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => 'timeout')]);
+let playing = false;
 $('#btnPlay').addEventListener('click', async () => {
-  if (busy) return;
+  if (playing) return;
   if (!cfg.gameExe && !cfg.launcherExe) { toast('GAME NOT FOUND - SET IT IN SETTINGS', true); return; }
-  await optimize();
-  if (lastRun.game) { toast('RUNNING GAME BOOSTED'); return; }
-  if (lastRun.launcher) { toast('BOOSTED · LAUNCHER ALREADY OPEN'); return; }
-  if (cfg.autoLauncher && (cfg.edition || '').includes('REBORN')) {
-    if (!lcur) lcur = await window.api.engine('launcherget');
-    if (lcur && lcur.found) {
-      const v = recommendLauncher(cfg.lprof || 'best');
-      v.gpuBoost = !!lcur.gpuBoost && !cfg.noAutoDxvk; // PLAY never switches DXVK on by itself
-      await applyLauncher(v, true);
+  playing = true;
+  try {
+    // 1) boost - but never let it hold up the game (no admin prompts from PLAY, 12 s max)
+    if (!busy) {
+      const b = await withTimeout(optimize(true), 12000);
+      if (b === 'timeout') log('Boost is still finishing - starting the game anyway.', 'warn');
     }
-  }
-  const target = cfg.launcherExe || cfg.gameExe;
-  const r = await window.api.launch(target);
-  if (!r.ok) { toast(r.msg, true); log(r.msg, 'err'); return; }
-  log('Starting ' + target, 'ok');
-  setBusy(false, 'Launching');
-  toast('LAUNCHING ' + (cfg.edition || 'ROS') + ' · GLHF');
-  if (cfg.minimizeAfter) setTimeout(() => window.api.minimize(), 4000);
+    const now = await window.api.running([cfg.gameExe, cfg.launcherExe]);
+    if (now[cfg.gameExe]) { toast('RUNNING GAME BOOSTED'); return; }
+    // 2) launcher settings (ROS Reborn) - also capped, and never turns GPU Boost on
+    if (cfg.autoLauncher && (cfg.edition || '').includes('REBORN')) {
+      await withTimeout((async () => {
+        if (!lcur) lcur = await window.api.engine('launcherget');
+        if (lcur && lcur.found) {
+          const v = recommendLauncher(cfg.lprof || 'best');
+          v.gpuBoost = !!lcur.gpuBoost && !cfg.noAutoDxvk;
+          await applyLauncher(v, true);
+        }
+      })(), 8000);
+    }
+    // 3) start it - even if it seems open (that brings an open launcher to the front)
+    const targets = [cfg.launcherExe, cfg.gameExe].filter(Boolean);
+    let started = null, lastErr = '';
+    for (const t of targets) {
+      const r = await window.api.launch(t);
+      if (r && r.ok) { started = t; break; }
+      lastErr = (r && r.msg) || 'could not start';
+      log(`Could not start ${t}: ${lastErr}`, 'warn');
+    }
+    if (!started) { toast('COULD NOT START THE GAME · ' + lastErr.toUpperCase(), true); return; }
+    log('Starting ' + started, 'ok');
+    setBusy(false, 'Launching');
+    toast('LAUNCHING ' + (cfg.edition || 'ROS') + ' · GLHF');
+    if (cfg.minimizeAfter) setTimeout(() => window.api.minimize(), 4000);
+    // 4) check it really opened
+    for (let i = 0; i < 10; i++) {
+      await sleep(2000);
+      const r = await window.api.running([cfg.gameExe, cfg.launcherExe]);
+      if (r[cfg.gameExe] || r[cfg.launcherExe]) { window.api.log && window.api.log('INFO', 'launch ok: ' + started); return; }
+    }
+    log(`${started} did not open. If Windows asked for permission, allow it. Otherwise check SETTINGS > Game (the path may be wrong) or open the launcher yourself once.`, 'err');
+    toast('THE LAUNCHER DID NOT OPEN · SEE LOG', true);
+    window.api.log && window.api.log('WARN', 'launch did not open: ' + started);
+  } finally { playing = false; }
 });
 
 $('#undoAll').addEventListener('click', async () => {

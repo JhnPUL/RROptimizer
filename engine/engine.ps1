@@ -608,14 +608,17 @@ function Get-DirMB([string]$path, [int]$olderDays = 0) {
     if (-not $sum) { return 0 }
     return [math]::Round($sum / 1MB, 1)
 }
-function Clear-Dir([string]$path, [int]$olderDays = 0, [string]$filter = '*') {
+$TempKeep = '(?i)^(rosopt-|\.net$|ros|netease|obsidian|webview|edge|msedge|nvidia|nv_|amd|intel|dxvk|vulkan)'
+function Clear-Dir([string]$path, [int]$olderDays = 0, [string]$filter = '*', [string]$skipRx = '') {
     if (-not $path -or -not (Test-Path -LiteralPath $path)) { return 0 }
     $before = Get-DirMB $path $olderDays
     $cut = (Get-Date).AddDays(-$olderDays)
+    $base = (Get-Item -LiteralPath $path).FullName.TrimEnd('\').Length
     Get-ChildItem -LiteralPath $path -Recurse -Force -File -Filter $filter -ErrorAction SilentlyContinue |
         Where-Object { $olderDays -le 0 -or $_.LastWriteTime -lt $cut } |
+        Where-Object { -not $skipRx -or (($_.FullName.Substring($base).TrimStart('\') -split '\\')[0] -notmatch $skipRx) } |
         ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } }
-    if ($olderDays -le 0) {
+    if ($olderDays -le 0 -and -not $skipRx) {
         Get-ChildItem -LiteralPath $path -Recurse -Force -Directory -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending |
             ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } }
     }
@@ -626,7 +629,7 @@ function Get-CleanTargets([string]$exe) {
     $la = $env:LOCALAPPDATA
     $root = $null; if ($exe) { $root = Resolve-GameRoot $exe }
     $t = @(
-        @{ id = 'temp';   name = 'Temporary files';         desc = 'Leftovers from apps and installers. Files in use are skipped.'; paths = @($env:TEMP) },
+        @{ id = 'temp';   name = 'Temporary files';         desc = 'Leftovers from apps and installers, older than 2 days. Program caches are kept.'; paths = @($env:TEMP); older = 2; skip = $TempKeep },
         @{ id = 'shader'; name = 'Graphics shader cache';   desc = 'NVIDIA / AMD / DirectX caches. They rebuild by themselves; the first game start after may stutter a little.'; paths = @((Join-Path $la 'NVIDIA\DXCache'), (Join-Path $la 'NVIDIA\GLCache'), (Join-Path $la 'D3DSCache'), (Join-Path $la 'AMD\DxCache'), (Join-Path $la 'AMD\DxcCache'), (Join-Path $la 'AMD\GLCache')); game = $true },
         @{ id = 'dumps';  name = 'Crash dumps and error reports'; desc = 'Memory dumps and reports Windows saved after app crashes.'; paths = @((Join-Path $la 'CrashDumps'), (Join-Path $la 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $la 'Microsoft\Windows\WER\ReportQueue')) }
     )
@@ -674,7 +677,7 @@ function Invoke-Clean($ids, [string]$exe) {
     foreach ($t in Get-CleanTargets $exe) {
         if (@($ids) -notcontains $t.id) { continue }
         if ($t.game -and $gameOn) { $log += "$($t.name): skipped while the game is running."; continue }
-        $freed = 0; foreach ($p in $t.paths) { $freed += Clear-Dir $p ([int]$t.older) }
+        $freed = 0; foreach ($p in $t.paths) { $freed += Clear-Dir $p ([int]$t.older) '*' "$($t.skip)" }
         $total += $freed; $log += "$($t.name): freed $([math]::Round($freed)) MB."
     }
     if (@($ids) -contains 'recycle') {
@@ -839,10 +842,12 @@ switch ($Action) {
         }
         if ($P.temp) {
             $n = 0
-            Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike 'rosopt-*' } | ForEach-Object {
+            # only old leftovers: programs (launchers too) keep files in TEMP they reuse on every start
+            $cut = (Get-Date).AddDays(-2)
+            Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch $TempKeep -and $_.LastWriteTime -lt $cut } | ForEach-Object {
                 try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop; $n++ } catch { }
             }
-            $log.Add("Cleaned $n temporary items (files in use were skipped).")
+            $log.Add("Cleaned $n old temporary items (recent files and program caches were kept).")
         }
         foreach ($app in @($P.close)) {
             if (-not $app -or $app -match $Protected) { continue }
@@ -856,7 +861,9 @@ switch ($Action) {
         }
         if ($P.downloaders) {
             $closed = @()
-            foreach ($n in $Downloaders) {
+            $skip = @()
+            if ("$($P.gameExe)" -match '(?i)steamapps') { $skip = @('steam', 'steamwebhelper') } # Steam copy of ROS needs Steam
+            foreach ($n in ($Downloaders | Where-Object { $skip -notcontains $_ })) {
                 $ps = Get-Process -Name $n -ErrorAction SilentlyContinue
                 if ($ps) { $ps | Stop-Process -Force -ErrorAction SilentlyContinue; $closed += $n }
             }

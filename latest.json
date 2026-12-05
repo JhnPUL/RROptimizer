@@ -1,7 +1,7 @@
 {
-  "version": "2.4.1",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.4.1.zip",
-  "sha256": "d58fd97c1f050c35fee22496fa2f071045fac6d991645c1b28395786446c0575",
-  "setupSha256": "d5da7a7e1e75042fe9b726f4fc239c4d749ba226856655f3bab546e411adfc34",
-  "notes": "Fix: ROS Reborn not starting after PLAY on some PCs. PLAY no longer turns on GPU Boost (DXVK), and if the game crashes with it, the optimizer turns it off by itself."
+  "version": "2.4.2",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.4.2.zip",
+  "sha256": "fa6188bff1b474a1ffb1db7f43ef9b0800b254037732dc638f295e58d3e111a3",
+  "setupSha256": "7a85c0befaca8f3388cecef6a5980647a1ba2a7d7a9618f64e6d8e34b9361f0a",
+  "notes": "Fixes PLAY not opening the launcher, and the window not fitting on small screens or 125-150% scaling. New maximize button."
 }

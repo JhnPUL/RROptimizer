@@ -281,7 +281,6 @@ select { flex: 1; min-width: 0; background: var(--panel2); color: var(--text); b
 .fovstate.bad { color: var(--r); }
 
 /* lite build: fixed-size window, no maximize */
-.lite [data-win="max"] { display: none; }
 .lite .drag, .lite .logo { cursor: default; }
 #page-settings .sysgrid { grid-template-columns: 1fr 1fr 1fr; }
 

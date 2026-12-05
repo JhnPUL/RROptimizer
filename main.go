@@ -4,6 +4,7 @@
 package main
 
 import (
+	"math"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.4.1"
+const AppVersion = "2.4.2"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -220,21 +221,93 @@ func dpiScale() float64 {
 	return 1
 }
 
+var (
+	pGetWindowRect     = user32.NewProc("GetWindowRect")
+	winMax             bool
+	winNormal          [4]int32 // x, y, w, h before maximize
+)
+
+// workArea: the usable part of the screen the window is on (without the taskbar), in pixels.
+func workArea() (x, y, w, h int) {
+	type rect struct{ L, T, R, B int32 }
+	var mi struct {
+		Size          uint32
+		Monitor, Work rect
+		Flags         uint32
+	}
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	mon, _, _ := pMonitorFromWindow.Call(hwnd, 2) // MONITOR_DEFAULTTONEAREST
+	if r, _, _ := pGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); r != 0 {
+		return int(mi.Work.L), int(mi.Work.T), int(mi.Work.R - mi.Work.L), int(mi.Work.B - mi.Work.T)
+	}
+	sw, _, _ := pGetSystemMetric.Call(0)
+	sh, _, _ := pGetSystemMetric.Call(1)
+	return 0, 0, int(sw), int(sh) - 48
+}
+
+// fitWindow sizes the window to the screen and zooms the page so the layout always
+// sees its normal 1180x720 size - on 1366x768, 125-150% scaling, 4K, anything.
+func fitWindow(maximize bool) {
+	s := dpiScale()
+	wx, wy, ww, wh := workArea()
+	baseWpx, baseHpx := float64(baseW)*s, float64(baseH)*s
+	var x, y, cw, ch int
+	var zoom float64
+	if maximize {
+		x, y, cw, ch = wx, wy, ww, wh
+		zoom = math.Min(float64(ww)/baseWpx, float64(wh)/baseHpx)
+	} else {
+		f := math.Min(1, math.Min(float64(ww)*0.96/baseWpx, float64(wh)*0.96/baseHpx))
+		cw, ch = int(baseWpx*f), int(baseHpx*f)
+		x, y = wx+(ww-cw)/2, wy+(wh-ch)/2
+		zoom = f
+	}
+	zoom = math.Max(0.5, math.Min(zoom, 2))
+	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(cw), uintptr(ch), swpNoZ|swpFrame)
+	if w != nil {
+		webview.SetZoom(w, zoom)
+	}
+	winMax = maximize
+	logf("INFO", "window %dx%d at %.0f%% scaling, zoom %.2f (screen %dx%d)", cw, ch, s*100, zoom, ww, wh)
+}
+
+// fitWindowKeepPos: re-size for the current screen but keep the window where the user dragged it.
+func fitWindowKeepPos() {
+	if winMax {
+		fitWindow(true)
+		return
+	}
+	var r struct{ L, T, R, B int32 }
+	pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	fitWindow(false)
+	var n struct{ L, T, R, B int32 }
+	pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&n)))
+	wx, wy, ww, wh := workArea()
+	x := int(math.Max(float64(wx), math.Min(float64(r.L), float64(wx+ww-int(n.R-n.L)))))
+	y := int(math.Max(float64(wy), math.Min(float64(r.T), float64(wy+wh-int(n.B-n.T)))))
+	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoZ|0x0001) // SWP_NOSIZE
+}
+
+func toggleMaximize() {
+	if winMax {
+		fitWindow(false)
+		if winNormal[2] > 0 { // put it back where the user had it
+			pSetWindowPos.Call(hwnd, 0, uintptr(winNormal[0]), uintptr(winNormal[1]), uintptr(winNormal[2]), uintptr(winNormal[3]), swpNoZ|swpFrame)
+		}
+		eval("document.body.classList.remove('maxed')")
+		return
+	}
+	var r struct{ L, T, R, B int32 }
+	pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	winNormal = [4]int32{r.L, r.T, r.R - r.L, r.B - r.T}
+	fitWindow(true)
+	eval("document.body.classList.add('maxed')")
+}
+
 func makeFrameless() {
 	style := uintptr(wsPopup | wsVisible | wsSysMenu | wsMinimizeBox)
 	pSetWindowLongW.Call(hwnd, gwlStyle, style)
-	s := dpiScale()
-	ww, hh := int(baseW*s), int(baseH*s)
-	sw, _, _ := pGetSystemMetric.Call(0)
-	sh, _, _ := pGetSystemMetric.Call(1)
-	x, y := (int(sw)-ww)/2, (int(sh)-hh)/2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(ww), uintptr(hh), swpNoZ|swpFrame)
+	fitWindow(false)
 	// soft shadow around the borderless window
 	if pDwmExtendFrame.Find() == nil {
 		margins := [4]int32{1, 1, 1, 1}
@@ -559,6 +632,14 @@ func main() {
 			return 0, false
 		}
 		switch msg {
+		case 0x00A3: // WM_NCLBUTTONDBLCLK on the top bar = maximize / restore
+			if wp == htCaption {
+				toggleMaximize()
+				return 0, true
+			}
+		case 0x02E0: // WM_DPICHANGED: moved to a screen with other scaling - refit to it
+			go func() { time.Sleep(50 * time.Millisecond); w.Dispatch(func() { fitWindowKeepPos() }) }()
+			return 0, true
 		case wmHotkey:
 			if wp == 2 {
 				go toggleOverlay()
@@ -660,6 +741,8 @@ func bind() {
 		switch cmd {
 		case "min":
 			pShowWindow.Call(hwnd, swMinimize)
+		case "max":
+			toggleMaximize()
 		case "close":
 			pPostMessageW.Call(hwnd, wmClose, 0, 0)
 		}
