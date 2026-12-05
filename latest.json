@@ -1,0 +1,5 @@
+{
+  "version": "2.1.1",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.1.1.zip",
+  "notes": "Update check now works. Space cleaner, match reports, crash guard and settings profiles from 2.1."
+}

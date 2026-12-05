@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+<title>ROS Optimizer</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div class="vignette"></div>
+
+<div class="app">
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="logo"><img src="../assets/icon.png" alt=""><div><b>ROS</b><span>OPTIMIZER</span></div></div>
+    <nav class="tabs">
+      <button class="tab active" data-page="home">HOME</button>
+      <button class="tab" data-page="boost">BOOST</button>
+      <button class="tab" data-page="launcher">LAUNCHER</button>
+      <button class="tab" data-page="network">NETWORK</button>
+      <button class="tab" data-page="clean">CLEAN</button>
+      <button class="tab" data-page="report">REPORTS</button>
+      <button class="tab" data-page="share">SHARE</button>
+      <button class="tab" data-page="system">SYSTEM</button>
+      <button class="tab" data-page="settings">SETTINGS</button>
+    </nav>
+    <div class="drag"></div>
+    <button class="logbtn" id="logBtn" title="Activity log">LOG <i id="logCount">0</i></button>
+    <div class="wincontrols">
+      <button data-win="min" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button data-win="max" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7"/></svg></button>
+      <button data-win="close" class="close" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- HOME -->
+    <section class="page active" id="page-home">
+      <div class="home">
+        <div class="home-left">
+          <div class="tag"><span></span>BOOST MODE</div>
+          <div class="editions" id="editions"></div>
+          <h1 class="title" id="title" data-text="ROS">ROS</h1>
+          <div class="gamechip" id="gameChip"><i></i><span id="gameChipText">SCANNING FOR GAME…</span></div>
+
+          <div class="hud">
+            <div class="hudtile"><div class="ht-top"><span>GPU</span><em id="hGpuTag">—</em></div><div class="ht-val" id="hGpu">—</div><div class="bar"><div id="hGpuBar"></div></div></div>
+            <div class="hudtile"><div class="ht-top"><span>RAM</span><em id="hRamTag">—</em></div><div class="ht-val" id="hRam">—</div><div class="bar"><div id="hRamBar"></div></div></div>
+            <div class="hudtile"><div class="ht-top"><span>POWER</span><em id="hPowTag">—</em></div><div class="ht-val" id="hPow">—</div><div class="bar"><div id="hPowBar"></div></div></div>
+            <div class="hudtile"><div class="ht-top"><span>DISPLAY</span><em id="hHzTag">—</em></div><div class="ht-val" id="hHz">—</div><div class="bar"><div id="hHzBar"></div></div></div>
+          </div>
+        </div>
+
+        <div class="home-right">
+          <div class="gauge" id="gauge">
+            <svg viewBox="0 0 220 220">
+              <defs>
+                <linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe14d"/><stop offset="1" stop-color="#ff7a18"/></linearGradient>
+              </defs>
+              <circle class="g-track" cx="110" cy="110" r="92"/>
+              <circle class="g-ticks" cx="110" cy="110" r="104"/>
+              <circle class="g-fill" id="gFill" cx="110" cy="110" r="92"/>
+            </svg>
+            <div class="g-center">
+              <div class="g-num"><span id="gNum">0</span><small>%</small></div>
+              <div class="g-lbl" id="gLbl">BOOST LEVEL</div>
+            </div>
+          </div>
+          <div class="pips">
+            <div class="pip" id="pipGpu"><i></i>FAST GPU</div>
+            <div class="pip" id="pipPow"><i></i>POWER</div>
+            <div class="pip" id="pipMode"><i></i>GAME MODE</div>
+            <div class="pip" id="pipRec"><i></i>NO RECORDING</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BOOST -->
+    <section class="page" id="page-boost">
+      <div class="pagehead">
+        <h2>BOOST <b>SETUP</b></h2>
+        <div class="presets">
+          <button class="preset" data-preset="max">MAX</button>
+          <button class="preset" data-preset="safe">LIGHT</button>
+        </div>
+      </div>
+      <div class="boostgrid">
+        <div class="toggles" id="toggles"></div>
+        <div class="panel apps">
+          <div class="ph">KILL BEFORE PLAY <button class="link" id="refreshApps">REFRESH</button></div>
+          <div class="applist" id="appList"><div class="muted">Loading…</div></div>
+        </div>
+      </div>
+    </section>
+
+
+
+
+    <!-- LAUNCHER -->
+    <section class="page" id="page-launcher">
+      <div class="pagehead">
+        <h2>LAUNCHER <b>SETUP</b></h2>
+        <div class="presets">
+          <button class="preset" data-lprof="best">BEST FOR THIS PC</button>
+          <button class="preset" data-lprof="comp">MAX FPS</button>
+        </div>
+      </div>
+      <div class="lgrid">
+        <div class="panel">
+          <div class="ph">ROS REBORN LAUNCHER SETTINGS <span class="fovstate" id="lState">—</span></div>
+          <div class="lrows" id="lRows"><div class="muted">Reading launcher settings…</div></div>
+        </div>
+        <div class="panel lside">
+          <div class="ph">YOUR DEVICE</div>
+          <div class="ltier" id="lTier">—</div>
+          <p class="muted small" id="lWhy"></p>
+          <button class="optbtn fovapply" id="lApply">APPLY TO LAUNCHER</button>
+          <label class="check"><input type="checkbox" id="optAutoLauncher"><span></span>Apply these every time I press PLAY</label>
+          <button class="link" id="lRestore">RESTORE MY OLD LAUNCHER SETTINGS</button>
+          <p class="muted tiny">Writes the same settings file the ROS Reborn launcher uses. If the launcher is open, restart it to see the changes.</p>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- NETWORK -->
+    <section class="page" id="page-network">
+      <div class="pagehead"><h2>PING &amp; <b>JITTER</b></h2><button class="link" id="netRefresh">REFRESH</button></div>
+      <div class="netgrid">
+        <div class="panel">
+          <div class="ph"><span>LIVE PING · <span id="netServer">—</span></span><span class="fovstate" id="netGrade">—</span></div>
+          <div class="netstats">
+            <div><span>NOW</span><b id="nNow">—</b></div>
+            <div><span>AVERAGE</span><b id="nAvg">—</b></div>
+            <div><span>JITTER</span><b id="nJit">—</b></div>
+            <div><span>SPIKES</span><b id="nSpk">—</b></div>
+            <div><span>LOSS</span><b id="nLoss">—</b></div>
+          </div>
+          <canvas id="pingChart" height="190"></canvas>
+          <p class="muted small" id="netNote">Measures your connection to the game server every second. Jitter = how much the ping jumps between readings. Under 5 ms is great; over 15 ms causes rubber-banding.</p>
+        </div>
+        <div class="panel lside">
+          <div class="ph">YOUR CONNECTION</div>
+          <div class="ltier" id="netType">—</div>
+          <div class="specs" id="netSpecs"></div>
+          <button class="optbtn fovapply" id="netFix">FIX JITTER</button>
+          <ul class="recs" id="netTips"></ul>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- CLEAN -->
+    <section class="page" id="page-clean">
+      <div class="pagehead"><h2>FREE UP <b>SPACE</b></h2><button class="link" id="cleanRescan">SCAN AGAIN</button></div>
+      <div class="netgrid">
+        <div class="panel">
+          <div class="ph">DRIVE C: <span class="fovstate" id="diskState">—</span></div>
+          <div class="diskbar"><div id="diskFill"></div></div>
+          <div class="disknums"><b id="diskFree">—</b> free of <span id="diskTotal">—</span></div>
+          <div class="ph" style="margin-top:18px">SAFE TO CLEAN</div>
+          <div class="cleanlist" id="cleanList"><div class="muted">Scanning…</div></div>
+          <button class="optbtn fovapply" id="cleanRun">CLEAN SELECTED</button>
+        </div>
+        <div class="panel lside">
+          <div class="ph">BIGGEST SPACE USERS</div>
+          <p class="muted small">Not cleaned automatically - these need your decision.</p>
+          <div id="bigList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- REPORTS -->
+    <section class="page" id="page-report">
+      <div class="pagehead"><h2>MATCH <b>REPORTS</b></h2><button class="link" id="reportRefresh">REFRESH</button></div>
+      <div class="netgrid">
+        <div class="panel">
+          <div class="ph">LAST MATCHES <span class="fovstate" id="repState"></span></div>
+          <div id="matchList"><div class="muted">Reading the game log…</div></div>
+        </div>
+        <div class="panel lside">
+          <div class="ph">CRASH GUARD <span class="fovstate" id="crashState">—</span></div>
+          <div id="crashList"><div class="muted">Checking…</div></div>
+          <button class="optbtn fovapply" id="crashFix" style="display:none">TURN OFF GPU BOOST (DXVK)</button>
+          <p class="muted tiny">If the game crashes, the optimizer pops up here and tells you what most likely caused it.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHARE -->
+    <section class="page" id="page-share">
+      <div class="pagehead"><h2>SHARE <b>SETTINGS</b></h2></div>
+      <div class="sysgrid">
+        <div class="panel">
+          <div class="ph">SAVE MY SETUP</div>
+          <p class="muted small">Saves your sensitivities, scope and control settings, graphics, FOV and ROS Reborn launcher settings into one <b>.rosprofile</b> file you can send to your clan.</p>
+          <label class="fld">PROFILE NAME<div class="pathrow"><input class="tin" id="profName" value="GARU settings" maxlength="40"></div></label>
+          <label class="fld">MADE BY<div class="pathrow"><input class="tin" id="profAuthor" value="DMN | #R Garu" maxlength="40"></div></label>
+          <button class="optbtn fovapply" id="profExport">SAVE PROFILE FILE</button>
+        </div>
+        <div class="panel">
+          <div class="ph">LOAD A PROFILE</div>
+          <p class="muted small">Load a friend's .rosprofile. Your current settings are backed up first. Close ROS before applying.</p>
+          <button class="sbtn" id="profOpen">CHOOSE FILE…</button>
+          <div id="profPreview" class="profprev"></div>
+          <label class="check" id="profLaunchRow" style="display:none"><input type="checkbox" id="profLaunch"><span></span>Also apply their launcher settings</label>
+          <div class="row"><button class="optbtn fovapply" id="profApply" style="display:none">APPLY PROFILE</button></div>
+          <button class="link" id="profRestore" style="margin-top:14px">UNDO LAST IMPORT</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SYSTEM -->
+    <section class="page" id="page-system">
+      <div class="pagehead"><h2>YOUR <b>RIG</b></h2><button class="link" id="refreshSys">REFRESH</button></div>
+      <div class="sysgrid">
+        <div class="panel"><div class="ph">HARDWARE</div><div class="specs" id="specs"></div></div>
+        <div class="panel"><div class="ph">TIPS FOR THIS PC</div><ul class="recs" id="recs"></ul></div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+      <div class="pagehead"><h2><b>SETTINGS</b></h2></div>
+      <div class="sysgrid">
+        <div class="panel">
+          <div class="ph">GAME</div>
+          <label class="fld">GAME PROGRAM<div class="pathrow"><select id="gameSelect"></select><button class="sbtn" id="browseGame">BROWSE</button></div></label>
+          <label class="fld">LAUNCHER<div class="pathrow"><select id="launcherSelect"></select><button class="sbtn" id="browseLauncher">BROWSE</button></div></label>
+          <div class="row"><button class="sbtn" id="rescan">AUTO-DETECT</button><button class="sbtn" id="openFolder">OPEN FOLDER</button></div>
+        </div>
+        <div class="panel">
+          <div class="ph">AUTO MODE</div>
+          <label class="check"><input type="checkbox" id="optAuto"><span></span>Boost automatically when ROS starts, relax when it closes</label>
+          <label class="check"><input type="checkbox" id="optStartup"><span></span>Start with Windows (in the tray)</label>
+          <label class="check"><input type="checkbox" id="optTray"><span></span>Close button hides to the tray</label>
+          <p class="muted small">The optimizer waits in the system tray (bottom-right of the taskbar). Right-click its icon for Boost now, Auto mode and Quit.</p>
+          <div class="ph" style="margin-top:18px">UPDATES <span class="fovstate" id="updState"></span></div>
+          <p class="muted small" id="updText">Version —</p>
+          <div class="row"><button class="sbtn" id="updCheck">CHECK FOR UPDATES</button><button class="sbtn" id="updGet" style="display:none">DOWNLOAD UPDATE</button></div>
+        </div>
+        <div class="panel">
+          <div class="ph">ON PLAY</div>
+          <label class="check"><input type="checkbox" id="optMinimize"><span></span>Minimize optimizer when the game starts</label>
+          <label class="check"><input type="checkbox" id="optOnTop"><span></span>Keep optimizer on top of the launcher</label>
+          <p class="muted small">Press <b>Ctrl + Shift + O</b> anytime (even in-game) to show or hide the optimizer.</p>
+          <label class="check"><input type="checkbox" id="optPriority"><span></span>Above Normal priority for the game (matches the launcher)</label>
+          <div class="ph" style="margin-top:22px">RESET</div>
+          <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
+          <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
+          <p class="muted tiny">ROS Optimizer 2.1.1 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- PLAY STRIP -->
+  <footer class="strip">
+    <div class="stripfov" id="stripPing">PING <b>--</b></div>
+    <div class="ticker"><span class="tk-lbl">TIP</span><span id="ticker">Getting your PC ready…</span></div>
+    <div class="status"><i id="statusDot"></i><span id="barStatus">READY</span></div>
+    <button class="optbtn" id="btnOptimize">OPTIMIZE</button>
+    <button class="play" id="btnPlay"><span class="shine"></span><b>PLAY</b><small>OPTIMIZE &amp; LAUNCH</small></button>
+  </footer>
+</div>
+
+<!-- activity drawer -->
+<aside class="drawer" id="drawer">
+  <div class="ph">ACTIVITY <button class="link" id="clearLog">CLEAR</button></div>
+  <div class="log" id="log"></div>
+</aside>
+
+<!-- boost overlay -->
+<div class="overlay" id="overlay">
+  <div class="ov-ring"><div></div><div></div><div></div></div>
+  <div class="ov-title" id="ovTitle">BOOSTING</div>
+  <ul class="ov-steps" id="ovSteps"></ul>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="bridge.js"></script>
+<script src="bg.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

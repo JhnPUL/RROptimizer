@@ -1,0 +1,716 @@
+'use strict';
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const asList = (r) => (Array.isArray(r) ? r : r && typeof r === 'object' && r.ok === undefined ? [r] : []);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let cfg = {};
+let sys = null;
+let detected = { editions: [], games: [], launchers: [] };
+let busy = false;
+let tips = [];
+let tipIdx = 0;
+let logN = 0;
+
+const TOGGLES = [
+  { id: 'gpu', title: 'FAST GPU', desc: 'Forces the game onto your dedicated graphics card.', rec: true },
+  { id: 'power', title: 'MAX POWER PLAN', desc: 'High / Ultimate performance so the CPU never slows down.', rec: true },
+  { id: 'gamebar', title: 'KILL RECORDING', desc: 'Turns off Game Bar background capture that causes stutter.', rec: true },
+  { id: 'pcores', title: 'FAST CORES ONLY', desc: 'Keeps ROS on the fast P-cores of your CPU. ROS leans on one core, so this targets your real bottleneck.', rec: true },
+  { id: 'gamemode', title: 'GAME MODE', desc: 'Windows puts the game first and pauses background work.', rec: true },
+  { id: 'wifi', title: 'WI-FI FULL POWER', desc: 'Stops Wi-Fi power saving, a common cause of ping spikes and jitter on laptops.', rec: true },
+  { id: 'downloaders', title: 'PAUSE DOWNLOADERS', desc: 'Closes OneDrive, Steam, Epic, torrents and updaters that eat bandwidth mid-match.', rec: true },
+  { id: 'fso', title: 'NO FULLSCREEN OPTIMIZATIONS', desc: 'Can cut input delay. Turn off if the game looks wrong.' },
+  { id: 'temp', title: 'CLEAN TEMP FILES', desc: 'Deletes leftover temporary files. Files in use are skipped.' }
+];
+const PRESETS = {
+  max: { gpu: true, power: true, gamebar: true, pcores: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
+  safe: { gpu: true, power: false, gamebar: false, pcores: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
+};
+
+/* ---------- helpers ---------- */
+function log(msg, cls) {
+  const d = document.createElement('div');
+  const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  d.innerHTML = `<span class="t">${t}</span><span class="${cls || ''}">${esc(msg)}</span>`;
+  $('#log').prepend(d);
+  $('#logCount').textContent = ++logN;
+}
+let toastTimer;
+function toast(msg, err) {
+  const t = $('#toast');
+  t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = 'toast'), 3600);
+}
+function save() { window.api.setConfig(cfg); }
+function setBusy(on, status) {
+  busy = on;
+  $('.status').classList.toggle('busy', on);
+  $('#btnPlay').disabled = on; $('#btnOptimize').disabled = on;
+  if (status) $('#barStatus').textContent = status.toUpperCase();
+}
+const dirOf = (p) => (p ? p.replace(/[\\/][^\\/]+$/, '') : '');
+function shortPath(p) { const parts = (p || '').split('\\'); return parts.length > 3 ? '…\\' + parts.slice(-3).join('\\') : p; }
+function setBar(id, pct, warn) { const el = $(id); el.style.width = Math.max(3, Math.min(100, pct)) + '%'; el.classList.toggle('warn', !!warn); }
+
+/* ---------- nav / window ---------- */
+$$('.tab').forEach((b) => b.addEventListener('click', () => {
+  $$('.tab').forEach((x) => x.classList.toggle('active', x === b));
+  $$('.page').forEach((p) => p.classList.toggle('active', p.id === 'page-' + b.dataset.page));
+  if (b.dataset.page === 'boost') loadApps();
+  if (b.dataset.page === 'launcher') loadLauncher();
+  if (b.dataset.page === 'network') { loadNet(); drawPing(); }
+  if (b.dataset.page === 'clean') loadClean();
+  if (b.dataset.page === 'report') loadReports();
+}));
+$$('[data-win]').forEach((b) => b.addEventListener('click', () => window.api.win(b.dataset.win)));
+$('#logBtn').addEventListener('click', () => $('#drawer').classList.toggle('open'));
+$('#clearLog').addEventListener('click', () => { $('#log').innerHTML = ''; logN = 0; $('#logCount').textContent = 0; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#drawer').classList.remove('open'); });
+
+/* ---------- toggles ---------- */
+const toggleAvailable = (id) => !(id === 'gpu' && sys && !sys.Hybrid) && !(id === 'pcores' && sys && !sys.HybridCpu) && !(id === 'wifi' && netInfo && !netInfo.OnWifi);
+function renderToggles() {
+  const box = $('#toggles');
+  box.innerHTML = '';
+  for (const t of TOGGLES) {
+    const avail = toggleAvailable(t.id);
+    const on = avail && !!cfg.toggles[t.id];
+    const badge = !avail ? `<span class="badge grey">NOT NEEDED · ${t.id === 'pcores' ? 'ALL CORES SAME' : t.id === 'wifi' ? 'ON CABLE' : '1 GPU'}</span>` : t.rec ? '<span class="badge">RECOMMENDED</span>' : '<span class="badge grey">OPTIONAL</span>';
+    const el = document.createElement('div');
+    el.className = 'toggle' + (on ? ' on' : '') + (avail ? '' : ' disabled');
+    el.innerHTML = `<div class="sw"></div><div class="tt">${esc(t.title)}</div><div class="td">${esc(t.desc)}</div>${badge}`;
+    if (avail) el.addEventListener('click', () => { cfg.toggles[t.id] = !cfg.toggles[t.id]; save(); renderToggles(); });
+    box.appendChild(el);
+  }
+  const match = (p) => TOGGLES.every((t) => !toggleAvailable(t.id) || !!cfg.toggles[t.id] === !!p[t.id]);
+  $$('#page-boost .preset').forEach((b) => b.classList.toggle('sel', match(PRESETS[b.dataset.preset])));
+}
+$$('#page-boost .preset').forEach((b) => b.addEventListener('click', () => {
+  cfg.toggles = { ...PRESETS[b.dataset.preset] }; save(); renderToggles();
+  toast(b.textContent + ' PROFILE');
+}));
+
+/* ---------- apps to close ---------- */
+async function loadApps() {
+  const box = $('#appList');
+  box.innerHTML = '<div class="muted">Loading…</div>';
+  const apps = asList(await window.api.engine('apps'));
+  if (!apps.length) { box.innerHTML = '<div class="muted">No other apps open.</div>'; return; }
+  box.innerHTML = '';
+  for (const a of apps) {
+    const on = (cfg.close || []).includes(a.Name);
+    const el = document.createElement('div');
+    el.className = 'app-item' + (on ? ' on' : '');
+    el.innerHTML = `<span class="x">✕</span><span class="an" title="${esc(a.Label)}">${esc(a.Label)}</span><span class="am">${a.MemMB} MB</span>`;
+    el.addEventListener('click', () => {
+      const set = new Set(cfg.close || []);
+      set.has(a.Name) ? set.delete(a.Name) : set.add(a.Name);
+      cfg.close = [...set]; save(); el.classList.toggle('on', set.has(a.Name));
+    });
+    box.appendChild(el);
+  }
+}
+$('#refreshApps').addEventListener('click', loadApps);
+
+/* ---------- game detection ---------- */
+function fillSelect(sel, items, current, emptyText) {
+  sel.innerHTML = '';
+  if (current && !items.some((i) => i.Exe.toLowerCase() === current.toLowerCase())) items = [{ Exe: current, Source: 'Chosen by you' }, ...items];
+  if (!items.length) { sel.innerHTML = `<option value="">${esc(emptyText)}</option>`; return; }
+  for (const i of items) {
+    const o = document.createElement('option');
+    o.value = i.Exe; o.textContent = `${i.Exe}   (${i.Source})`;
+    if (current && i.Exe.toLowerCase() === current.toLowerCase()) o.selected = true;
+    sel.appendChild(o);
+  }
+}
+function renderGame() {
+  fillSelect($('#gameSelect'), detected.games, cfg.gameExe, 'Game not found - use Browse');
+  fillSelect($('#launcherSelect'), detected.launchers, cfg.launcherExe, 'No launcher (game starts directly)');
+  const chip = $('#gameChip');
+  if (cfg.gameExe) { chip.className = 'gamechip ok'; $('#gameChipText').textContent = 'READY · ' + shortPath(cfg.gameExe); chip.title = cfg.gameExe; }
+  else { chip.className = 'gamechip bad'; $('#gameChipText').textContent = 'GAME NOT FOUND · SET IT IN SETTINGS'; }
+}
+function renderEditions() {
+  const box = $('#editions');
+  const eds = detected.editions;
+  box.innerHTML = '';
+  if (eds.length > 1) {
+    for (const ed of eds) {
+      const b = document.createElement('button');
+      b.className = 'edition' + (ed.Name === cfg.edition ? ' sel' : '');
+      b.innerHTML = (ed.Running ? '<i></i>' : '') + esc(ed.Name);
+      b.title = ed.Exe || ed.Launcher;
+      b.addEventListener('click', () => selectEdition(ed, true));
+      box.appendChild(b);
+    }
+  }
+  const name = cfg.edition || 'RULES OF SURVIVAL';
+  $('#title').textContent = name; $('#title').dataset.text = name;
+  $('#title').style.fontSize = name.length > 12 ? '64px' : '';
+}
+function selectEdition(ed, announce) {
+  cfg.edition = ed.Name;
+  cfg.gameExe = ed.Exe || ''; cfg.launcherExe = ed.Launcher || '';
+  cfg.gameManual = false; cfg.launcherManual = false;
+  save(); renderGame(); renderEditions();
+  if (announce) { toast(ed.Name + ' SELECTED'); log('Switched to ' + ed.Name, 'ok'); loadSys(); loadLauncher(); }
+}
+async function detectGame(manual) {
+  setBusy(true, 'Scanning');
+  const r = await window.api.engine('detect');
+  setBusy(false, 'Ready');
+  detected = { editions: asList(r && r.editions), games: asList(r && r.games), launchers: asList(r && r.launchers) };
+  const eds = detected.editions;
+  if (eds.length) {
+    const keep = !manual && cfg.edition && eds.find((e) => e.Name === cfg.edition);
+    if (keep && (cfg.gameManual || cfg.launcherManual)) { renderGame(); renderEditions(); }
+    else selectEdition(keep || eds[0], false);
+    log(`Found ${eds.length} ROS version${eds.length > 1 ? 's' : ''}: ${eds.map((e) => e.Name).join(', ')}`, 'ok');
+  } else {
+    renderGame(); renderEditions();
+    log('No Rules of Survival version found. Choose it in Settings.', 'err');
+  }
+}
+$('#gameSelect').addEventListener('change', (e) => { cfg.gameExe = e.target.value; cfg.gameManual = true; save(); renderGame(); loadSys(); });
+$('#launcherSelect').addEventListener('change', (e) => { cfg.launcherExe = e.target.value; cfg.launcherManual = true; save(); renderGame(); });
+$('#browseGame').addEventListener('click', async () => { const p = await window.api.pickExe('Choose the game program (ros64.exe)'); if (p) { cfg.gameExe = p; cfg.gameManual = true; save(); renderGame(); loadSys(); } });
+$('#browseLauncher').addEventListener('click', async () => { const p = await window.api.pickExe('Choose the game launcher'); if (p) { cfg.launcherExe = p; cfg.launcherManual = true; save(); renderGame(); } });
+$('#rescan').addEventListener('click', () => detectGame(true));
+$('#openFolder').addEventListener('click', () => cfg.gameExe && window.api.showFile(cfg.gameExe));
+
+/* ---------- system + boost level ---------- */
+function setGauge(pct) {
+  const arc = 433.5;
+  $('#gFill').style.strokeDasharray = `${(arc * pct) / 100} 578`;
+  const n = $('#gNum'); const start = +n.textContent || 0; const t0 = performance.now();
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / 1200); const e = 1 - Math.pow(1 - k, 3);
+    n.textContent = Math.round(start + (pct - start) * e);
+    if (k < 1) requestAnimationFrame(step);
+  })(t0);
+  $('#gauge').classList.toggle('full', pct >= 100);
+  $('#gLbl').textContent = pct >= 100 ? 'FULLY BOOSTED' : pct >= 50 ? 'BOOST LEVEL' : 'NEEDS BOOST';
+}
+
+async function loadSys() {
+  const r = await window.api.engine('sysinfo', { gameExe: cfg.gameExe });
+  if (!r || r.ok === false) { log('Could not read system info: ' + (r && r.msg), 'err'); return; }
+  sys = r; sys.Gpus = asList(sys.Gpus);
+  const disc = sys.Gpus.find((g) => g.Discrete);
+  const main = disc || sys.Gpus[0];
+  const clean = (n) => (n || '').replace(/\(R\)|\(TM\)|NVIDIA |GeForce |Laptop GPU|Graphics/g, '').replace(/\s+/g, ' ').trim();
+
+  // HUD
+  $('#hGpu').textContent = main ? clean(main.Name) || main.Name : 'UNKNOWN';
+  $('#hGpuTag').textContent = disc ? 'DEDICATED' : 'BUILT-IN';
+  setBar('#hGpuBar', disc ? (sys.GpuPrefSet || !sys.Hybrid ? 100 : 55) : 35, !disc);
+  const used = Math.max(0, sys.RamGB - sys.RamFreeGB);
+  $('#hRam').textContent = `${sys.RamFreeGB} GB FREE`;
+  $('#hRamTag').textContent = `${sys.RamGB} GB`;
+  setBar('#hRamBar', (used / sys.RamGB) * 100, sys.RamFreeGB < 3);
+  const highPlan = /high|ultimate|performance/i.test(sys.PowerPlan || '');
+  $('#hPow').textContent = /ultimate/i.test(sys.PowerPlan) ? 'ULTIMATE' : /high/i.test(sys.PowerPlan) ? 'HIGH' : (sys.PowerPlan || 'POWER MODE').toUpperCase();
+  $('#hPowTag').textContent = sys.Laptop ? (sys.OnBattery ? 'BATTERY!' : 'PLUGGED') : 'DESKTOP';
+  setBar('#hPowBar', sys.OnBattery ? 25 : highPlan ? 100 : 55, sys.OnBattery);
+  const hz = Math.max(0, ...sys.Gpus.map((g) => g.Refresh || 0));
+  $('#hHz').textContent = hz ? `${hz} HZ` : '—';
+  $('#hHzTag').textContent = hz > 60 ? 'HIGH HZ' : 'STANDARD';
+  setBar('#hHzBar', hz ? Math.min(100, (hz / 240) * 100) : 0);
+
+  // real boost level = how many boosts are actually active right now
+  const checks = [
+    { pip: '#pipGpu', on: sys.GpuPrefSet, applies: sys.Hybrid },
+    { pip: '#pipPow', on: highPlan, applies: true },
+    { pip: '#pipMode', on: sys.GameModeOn, applies: true },
+    { pip: '#pipRec', on: !sys.GameDvrOn, applies: true }
+  ];
+  checks.forEach((c) => { $(c.pip).classList.toggle('on', !!c.on && c.applies); $(c.pip).classList.toggle('na', !c.applies); });
+  const ap = checks.filter((c) => c.applies);
+  let pct = Math.round((ap.filter((c) => c.on).length / ap.length) * 100);
+  if (sys.OnBattery) pct = Math.min(pct, 60);
+  setGauge(pct);
+
+  // tips
+  tips = [];
+  const R = (k, t) => tips.push({ k, t });
+  if (sys.Hybrid && disc) R('i', `Two graphics chips found. FAST GPU forces the game onto the ${disc.Name}.`);
+  else if (disc) R('good', `Dedicated graphics: ${disc.Name}.`);
+  else R('warn', 'Only built-in graphics. Use low graphics and lower resolution in-game.');
+  if (sys.Laptop && sys.OnBattery) R('warn', 'On battery - plug in the charger for full speed.');
+  else if (sys.Laptop) R('good', 'Set your laptop app (OMEN Gaming Hub, Armoury Crate, Vantage…) to Performance mode.');
+  if (sys.RamGB <= 8.5) R('warn', `${sys.RamGB} GB RAM is tight - kill browsers and Discord in BOOST.`);
+  else if (sys.RamFreeGB < 3) R('warn', `Only ${sys.RamFreeGB} GB RAM free - kill some apps in BOOST.`);
+  if (hz > 60) R('i', `Your screen is ${hz} Hz - set the in-game Frame Rate to the highest option.`);
+  if (sys.HybridCpu) R('i', `Your CPU has ${sys.FastThreads} fast P-core threads. FAST CORES ONLY keeps ROS on them.`);
+  R('i', 'ROS Reborn launcher: turn on GPU Boost (DXVK) - it takes load off the CPU, the real bottleneck.');
+  R('i', 'ROS Reborn launcher: turn off "Show other players\' skins" for more FPS in crowds.');
+  R('i', 'ROS is CPU-limited: if GPU usage is low in-game, you can raise graphics quality for free.');
+  R('i', 'Low on disk space? CLEAN frees temp files and caches safely.');
+  R('i', 'Laggy or rubber-banding? Open NETWORK to watch your ping and jitter live.');
+  if (sys.GameDvrOn) R('i', 'Game Bar recording is on - OPTIMIZE turns it off.');
+  if (pct >= 100) R('good', 'Fully boosted. Undo anytime in SETTINGS.');
+  $('#recs').innerHTML = tips.map((x) => `<li><i class="${x.k}"></i><span>${esc(x.t)}</span></li>`).join('');
+  tipIdx = 0; showTip();
+
+  // specs
+  const rows = [
+    ['WINDOWS', `${sys.Os} (build ${sys.Build})`],
+    ['CPU', `${sys.Cpu} · ${sys.Cores}C / ${sys.Threads}T`],
+    ...sys.Gpus.map((g, i) => [sys.Gpus.length > 1 ? `GPU ${i + 1}` : 'GPU', `${g.Name} (${g.Discrete ? 'dedicated' : 'built-in'})${g.Refresh ? ' · ' + g.Refresh + ' Hz' : ''}`]),
+    ['RAM', `${sys.RamGB} GB · ${sys.RamFreeGB} GB free`],
+    ['TYPE', sys.Laptop ? `Laptop · ${sys.OnBattery ? 'on battery' : 'plugged in'}` : 'Desktop'],
+    ['POWER', sys.PowerPlan || 'Windows power mode'],
+    ['GAME MODE', sys.GameModeOn ? 'On' : 'Off'],
+    ['RECORDING', sys.GameDvrOn ? 'On' : 'Off']
+  ];
+  $('#specs').innerHTML = rows.map(([k, v]) => `<div class="spec"><span>${esc(k)}</span><div>${esc(v)}</div></div>`).join('');
+  renderToggles();
+}
+function showTip() {
+  if (!tips.length) return;
+  const el = $('#ticker'); el.style.opacity = 0;
+  setTimeout(() => { el.textContent = tips[tipIdx % tips.length].t; el.style.opacity = 1; tipIdx++; }, 300);
+}
+setInterval(showTip, 6000);
+$('#refreshSys').addEventListener('click', loadSys);
+
+
+/* ---------- ROS Reborn launcher settings: pick the best for this device ---------- */
+const LROWS = [
+  { k: 'gpuBoost', name: 'GPU BOOST (DXVK)', desc: 'Draws the game through Vulkan. Takes load off the CPU, the main ROS bottleneck.', type: 'bool' },
+  { k: 'fpsCap', name: 'FPS CAP', desc: 'Frame limit the game holds. Match monitor = your screen refresh rate.', type: 'cap' },
+  { k: 'fpsBoost', name: 'FPS BOOST', desc: 'Frame pacing and simpler cosmetic extras.', type: 'bool' },
+  { k: 'smoothTimer', name: '1 MS WINDOWS TIMER', desc: 'Evens out frame timing (part of Smooth mode).', type: 'bool' },
+  { k: 'smoothPriority', name: 'ABOVE NORMAL PRIORITY', desc: 'Game ahead of background apps (part of Smooth mode).', type: 'bool' },
+  { k: 'showOtherSkins', name: "OTHER PLAYERS' SKINS", desc: 'Off = plain outfits on others in YOUR view only. Big FPS gain in crowds.', type: 'bool' }
+];
+const CAPS = [[0, 'Off'], [60, '60'], [90, '90'], [120, '120'], [144, '144'], [240, '240'], [360, '360'], ['monitor', 'Match monitor'], ['unlimited', 'Unlimited']];
+const capLabel = (v) => (CAPS.find((c) => String(c[0]) === String(v)) || [0, v ?? '—'])[1];
+let lcur = null, lpend = {}, lprof = 'best';
+
+function deviceTier() {
+  if (!sys) return { tier: 'MID', why: '' };
+  const disc = sys.Gpus.find((g) => g.Discrete);
+  const t = sys.Threads || 4, ram = sys.RamGB || 8;
+  if (disc && ram >= 15 && t >= 12) return { tier: 'HIGH-END', why: `${disc.Name.replace(/NVIDIA |GeForce |\(R\)|\(TM\)/g, '')}, ${t} threads, ${ram} GB RAM. Plenty of power: keep visuals, uncap to your screen.` };
+  if (disc || (ram >= 8 && t >= 8)) return { tier: 'MID-RANGE', why: `${disc ? disc.Name.replace(/NVIDIA |GeForce |\(R\)|\(TM\)/g, '') : 'Built-in graphics'}, ${t} threads, ${ram} GB RAM. Trim the heavy extras for steady FPS.` };
+  return { tier: 'LOW-END', why: `Built-in graphics, ${t} threads, ${ram} GB RAM. A steady 60 FPS cap and no extras feels smoothest.` };
+}
+function recommendLauncher(profile) {
+  const { tier } = deviceTier();
+  const disc = sys && sys.Gpus.find((g) => g.Discrete);
+  const hz = sys ? Math.max(0, ...sys.Gpus.map((g) => g.Refresh || 0)) : 60;
+  const failed = lcur && Number(lcur.gpuBoostFailures) > 0;
+  const r = { fpsBoost: true, smoothTimer: true, smoothPriority: true };
+  r.gpuBoost = failed ? false : (disc || tier !== 'LOW-END') ? true : !!(lcur && lcur.gpuBoost);
+  if (tier === 'HIGH-END') { r.fpsCap = 'monitor'; r.showOtherSkins = true; }
+  else if (tier === 'MID-RANGE') { r.fpsCap = hz >= 144 ? 144 : 'monitor'; r.showOtherSkins = false; }
+  else { r.fpsCap = 60; r.showOtherSkins = false; }
+  if (profile === 'comp') { r.showOtherSkins = false; if (tier !== 'LOW-END') r.fpsCap = 'monitor'; }
+  return r;
+}
+function curVal(k) { if (!lcur) return null; if (k === 'showOtherSkins') return lcur[k] !== false; return lcur[k]; }
+function renderLauncher() {
+  const box = $('#lRows');
+  $$('#page-launcher .preset').forEach((b) => b.classList.toggle('sel', b.dataset.lprof === lprof));
+  const dt = deviceTier(); $('#lTier').textContent = dt.tier; $('#lWhy').textContent = dt.why;
+  if (!lcur || !lcur.found) {
+    box.innerHTML = `<div class="muted">ROS Reborn launcher settings not found. This tab works with the ROS Reborn launcher - open it once, then press RELOAD here.</div>`;
+    $('#lState').textContent = 'NOT FOUND'; $('#lApply').disabled = true; return;
+  }
+  $('#lApply').disabled = false;
+  const rec = recommendLauncher(lprof);
+  let diffs = 0;
+  box.innerHTML = '';
+  for (const row of LROWS) {
+    const cur = curVal(row.k), pend = lpend[row.k];
+    const diff = String(cur) !== String(pend); if (diff) diffs++;
+    const isRec = String(pend) === String(rec[row.k]);
+    const el = document.createElement('div');
+    el.className = 'lrow' + (diff ? ' diff' : '');
+    const curTxt = row.type === 'cap' ? capLabel(cur) : cur ? 'ON' : 'OFF';
+    el.innerHTML = `<div><div class="ln">${row.name}${isRec ? '<span class="rec">BEST</span>' : ''}</div><div class="ld">${esc(row.desc)}</div></div><div class="lcur">NOW<b>${esc(curTxt)}</b></div><div class="lctl"></div>`;
+    const ctl = el.querySelector('.lctl');
+    if (row.type === 'bool') {
+      const sw = document.createElement('div'); sw.className = 'lsw' + (pend ? ' on' : '');
+      sw.addEventListener('click', () => { lpend[row.k] = !lpend[row.k]; renderLauncher(); });
+      ctl.appendChild(sw);
+    } else {
+      const sel = document.createElement('select');
+      sel.innerHTML = CAPS.map(([v, l]) => `<option value="${v}" ${String(v) === String(pend) ? 'selected' : ''}>${l}</option>`).join('');
+      sel.addEventListener('change', () => { const v = sel.value; lpend[row.k] = /^\d+$/.test(v) ? +v : v; renderLauncher(); });
+      ctl.appendChild(sel);
+    }
+    box.appendChild(el);
+  }
+  $('#lState').textContent = diffs ? `${diffs} TO CHANGE` : 'ALL SET';
+  $('#lState').className = 'fovstate' + (diffs ? '' : ' on');
+  $('#lApply').textContent = diffs ? `APPLY ${diffs} CHANGE${diffs > 1 ? 'S' : ''}` : 'APPLIED ✓';
+}
+async function loadLauncher() {
+  lcur = await window.api.engine('launcherget');
+  if (!sys) await loadSys();
+  lpend = { ...recommendLauncher(lprof) };
+  renderLauncher();
+}
+$$('#page-launcher .preset').forEach((b) => b.addEventListener('click', () => { lprof = b.dataset.lprof; cfg.lprof = lprof; save(); lpend = { ...recommendLauncher(lprof) }; renderLauncher(); }));
+async function applyLauncher(values, quiet) {
+  const r = await window.api.engine('launcherset', { values });
+  if (r && r.ok) { log(r.msg, 'ok'); if (!quiet) toast(r.msg.toUpperCase()); lcur = await window.api.engine('launcherget'); renderLauncher(); }
+  else { log('Launcher: ' + (r && r.msg), 'err'); if (!quiet) toast((r && r.msg) || 'Could not save launcher settings', true); }
+  return r && r.ok;
+}
+$('#lApply').addEventListener('click', async () => { setBusy(true, 'Saving'); await applyLauncher(lpend); setBusy(false, 'Ready'); });
+$('#lRestore').addEventListener('click', async () => {
+  const r = await window.api.engine('launcherrestore');
+  if (r && r.ok) { toast(r.msg.toUpperCase()); log(r.msg, 'ok'); loadLauncher(); } else toast((r && r.msg) || 'Failed', true);
+});
+$('#optAutoLauncher').addEventListener('change', (e) => { cfg.autoLauncher = e.target.checked; save(); });
+
+
+/* ---------- network: live ping + jitter to the game server ---------- */
+let netInfo = null; let pings = []; let pingBusy = false;
+async function loadNet() {
+  const r = await window.api.engine('netinfo');
+  if (!r || r.ok === false) return;
+  netInfo = r; netInfo.Adapters = asList(r.Adapters); netInfo.Downloaders = asList(r.Downloaders);
+  const sv = netInfo.Server;
+  $('#netServer').textContent = sv ? `${sv.Name} (${sv.Host})` : 'game server not found';
+  const w = netInfo.Wifi;
+  $('#netType').textContent = netInfo.OnCable ? 'LAN CABLE' : netInfo.OnWifi ? 'WI-FI' : 'UNKNOWN';
+  const rows = [];
+  if (w) rows.push(['NETWORK', w.Ssid || '—'], ['BAND', w.Band || '—'], ['SIGNAL', w.Signal != null ? w.Signal + '%' : '—'], ['WI-FI TYPE', w.Radio || '—']);
+  netInfo.Adapters.forEach((a) => rows.push([a.Wifi ? 'ADAPTER' : 'CABLE', `${a.Desc} · ${a.Speed}`]));
+  rows.push(['WI-FI POWER', netInfo.WifiPowerAc === 0 ? 'Full power' : netInfo.WifiPowerAc == null ? '—' : 'Power saving']);
+  $('#netSpecs').innerHTML = rows.map(([k, v]) => `<div class="spec"><span>${esc(k)}</span><div>${esc(v)}</div></div>`).join('');
+  const T = [];
+  if (netInfo.OnWifi && !netInfo.OnCable) T.push(['warn', 'You are on Wi-Fi. A LAN cable is the #1 fix for jitter - it removes most spikes.']);
+  if (w && /2\.4/.test(w.Band || '')) T.push(['warn', 'Wi-Fi is on 2.4 GHz (crowded, more jitter). Connect to your router\'s 5 GHz network if it has one.']);
+  if (w && w.Signal != null && w.Signal < 70) T.push(['warn', `Wi-Fi signal is ${w.Signal}%. Move closer to the router or remove walls between.`]);
+  if (netInfo.OnWifi && netInfo.WifiPowerAc !== 0) T.push(['i', 'Wi-Fi power saving is on. FIX JITTER turns it off.']);
+  if (netInfo.Downloaders.length) T.push(['warn', 'Using bandwidth now: ' + netInfo.Downloaders.join(', ') + '. FIX JITTER pauses them.']);
+  T.push(['i', 'Someone streaming or downloading on the same Wi-Fi also causes spikes.']);
+  if (!T.some((x) => x[0] === 'warn')) T.unshift(['good', 'Connection setup looks good.']);
+  $('#netTips').innerHTML = T.map(([k, t]) => `<li><i class="${k}"></i><span>${esc(t)}</span></li>`).join('');
+  renderToggles();
+}
+function pingStats() {
+  const last = pings.slice(-60);
+  const ok = last.filter((p) => p != null);
+  if (!ok.length) return null;
+  const avg = ok.reduce((a, b) => a + b, 0) / ok.length;
+  const diffs = []; for (let i = 1; i < last.length; i++) if (last[i] != null && last[i - 1] != null) diffs.push(Math.abs(last[i] - last[i - 1]));
+  const jit = diffs.length ? diffs.reduce((a, b) => a + b, 0) / diffs.length : 0;
+  const min = Math.min(...ok);
+  return { now: last[last.length - 1], avg, jit, spikes: ok.filter((p) => p > min + 50).length, loss: ((last.length - ok.length) / last.length) * 100, n: last.length };
+}
+function drawPing() {
+  const c = $('#pingChart'); if (!c || !c.offsetWidth) return;
+  const dpr = window.devicePixelRatio || 1, W = c.offsetWidth, H = c.offsetHeight;
+  c.width = W * dpr; c.height = H * dpr; const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const data = pings.slice(-120); const ok = data.filter((p) => p != null);
+  const top = Math.max(100, ...ok) * 1.15;
+  x.font = '10px Bahnschrift, Segoe UI'; x.fillStyle = '#5d6476'; x.strokeStyle = 'rgba(255,255,255,.06)';
+  for (const v of [50, 100, 150, 200, 300].filter((v) => v < top)) { const y = H - (v / top) * H; x.beginPath(); x.moveTo(0, y); x.lineTo(W, y); x.stroke(); x.fillText(v + ' ms', 4, y - 3); }
+  if (data.length < 2) return;
+  const step = W / 119, off = W - (data.length - 1) * step;
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(255,170,30,.35)'); g.addColorStop(1, 'rgba(255,170,30,0)');
+  x.beginPath(); let started = false;
+  data.forEach((p, i) => { if (p == null) return; const X = off + i * step, Y = H - (p / top) * H; started ? x.lineTo(X, Y) : (x.moveTo(X, Y), started = true); });
+  x.strokeStyle = '#ffc21f'; x.lineWidth = 2; x.shadowColor = 'rgba(255,170,30,.8)'; x.shadowBlur = 8; x.stroke(); x.shadowBlur = 0;
+  x.lineTo(W, H); x.lineTo(off, H); x.closePath(); x.fillStyle = g; x.fill();
+  data.forEach((p, i) => { if (p == null) { x.fillStyle = '#ff3b3b'; x.fillRect(off + i * step - 1, 0, 2, H); } });
+}
+async function pingTick() {
+  if (pingBusy || !netInfo || !netInfo.Server || !window.api.ping) return;
+  pingBusy = true;
+  const r = await window.api.ping(netInfo.Server.Host, netInfo.Server.Port);
+  pingBusy = false;
+  pings.push(r && r.ms != null ? Math.round(r.ms) : null); if (pings.length > 600) pings.shift();
+  const st = pingStats(); if (!st) { $('#stripPing').querySelector('b').textContent = '--'; return; }
+  const cls = (v, a, b) => (v <= a ? 'ok' : v <= b ? 'mid' : 'bad');
+  $('#stripPing').querySelector('b').textContent = st.now != null ? st.now : 'LOST';
+  if (!$('#page-network').classList.contains('active')) return;
+  const set = (id, v, c) => { const el = $(id); el.textContent = v; el.className = c || ''; };
+  set('#nNow', st.now != null ? st.now + ' ms' : 'LOST', st.now != null ? cls(st.now, 60, 100) : 'bad');
+  set('#nAvg', Math.round(st.avg) + ' ms', cls(st.avg, 60, 100));
+  set('#nJit', st.jit.toFixed(1) + ' ms', cls(st.jit, 5, 15));
+  set('#nSpk', String(st.spikes), st.spikes ? (st.spikes > 3 ? 'bad' : 'mid') : 'ok');
+  set('#nLoss', st.loss.toFixed(0) + '%', st.loss ? 'bad' : 'ok');
+  const grade = st.n < 10 ? 'MEASURING…' : st.jit < 5 && !st.loss ? 'GREAT' : st.jit < 15 && st.loss < 2 ? 'OK' : 'JITTERY';
+  $('#netGrade').textContent = grade; $('#netGrade').className = 'fovstate' + (grade === 'GREAT' ? ' on' : grade === 'JITTERY' ? ' bad' : '');
+  drawPing();
+}
+setInterval(pingTick, 1000);
+$('#netRefresh').addEventListener('click', loadNet);
+$('#netFix').addEventListener('click', async () => {
+  setBusy(true, 'Fixing jitter');
+  const r = await window.api.engine('optimize', { gameExe: cfg.gameExe, wifi: !!(netInfo && netInfo.OnWifi), downloaders: true });
+  setBusy(false, 'Ready');
+  if (r && r.ok) { (r.log || []).forEach((l) => log(l, 'ok')); toast('JITTER FIXES APPLIED'); pings = []; loadNet(); }
+  else toast((r && r.msg) || 'Failed', true);
+});
+
+
+/* ---------- CLEAN: free up space ---------- */
+let cleanScan = null; const cleanSel = new Set(['temp', 'shader', 'dumps', 'roslogs']);
+const fmtMB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
+const BIG_TIPS = {
+  docker: 'Docker\'s virtual disk only grows. In a terminal: <code>docker system df</code>, then <code>docker builder prune -a</code> and <code>docker image prune -a</code> (keeps your volumes). Then quit Docker, run <code>wsl --shutdown</code> and compact the disk with diskpart (<code>compact vdisk</code>). Back up project databases first.',
+  mapprofiles: 'An extra copy of the game the ROS Reborn launcher keeps for old maps. Ask the launcher devs before deleting.',
+  hiber: 'Used for hibernation / Fast Startup. Run <code>powercfg /h off</code> in an admin terminal to remove it if you never hibernate.',
+  android: 'Android Studio emulator images. Remove unused ones in Android Studio > Device Manager / SDK Manager.',
+  downloads: 'Old installers and zips you already used. Sort by size and delete what you don\'t need.'
+};
+async function loadClean() {
+  $('#cleanList').innerHTML = '<div class="muted">Scanning…</div>'; $('#bigList').innerHTML = '';
+  const r = await window.api.engine('cleanscan', { gameExe: cfg.gameExe });
+  if (!r || r.ok === false) { $('#cleanList').innerHTML = `<div class="muted">${esc((r && r.msg) || 'Scan failed')}</div>`; return; }
+  cleanScan = r; r.items = asList(r.items); r.big = asList(r.big);
+  const used = r.totalGB - r.freeGB, pct = r.totalGB ? (used / r.totalGB) * 100 : 0;
+  $('#diskFill').style.width = pct + '%'; $('#diskFill').classList.toggle('full', r.freeGB < 20);
+  $('#diskFree').textContent = r.freeGB + ' GB'; $('#diskTotal').textContent = r.totalGB + ' GB';
+  $('#diskState').textContent = r.freeGB < 10 ? 'ALMOST FULL' : r.freeGB < 25 ? 'GETTING FULL' : 'OK';
+  $('#diskState').className = 'fovstate' + (r.freeGB < 10 ? ' bad' : r.freeGB >= 25 ? ' on' : '');
+  renderClean();
+  $('#bigList').innerHTML = r.big.filter((b) => b.mb > 500).map((b) => `<div class="bigitem"><div class="bn">${esc(b.name)}<b>${fmtMB(b.mb)}</b></div><div class="bt">${BIG_TIPS[b.kind] || ''}</div></div>`).join('') || '<div class="muted">Nothing unusually big found.</div>';
+}
+function renderClean() {
+  const box = $('#cleanList'); box.innerHTML = '';
+  let total = 0;
+  for (const it of cleanScan.items) {
+    const on = cleanSel.has(it.id); if (on) total += it.mb;
+    const el = document.createElement('div');
+    el.className = 'citem' + (on ? ' on' : '');
+    el.innerHTML = `<span class="x"></span><div><div class="cn">${esc(it.name)}</div><div class="cd">${esc(it.desc)}</div></div><div class="cm">${fmtMB(it.mb)}</div>`;
+    el.addEventListener('click', () => { cleanSel.has(it.id) ? cleanSel.delete(it.id) : cleanSel.add(it.id); renderClean(); });
+    box.appendChild(el);
+  }
+  $('#cleanRun').textContent = total > 1 ? `CLEAN ${fmtMB(total)}` : 'NOTHING TO CLEAN';
+}
+$('#cleanRescan').addEventListener('click', loadClean);
+$('#cleanRun').addEventListener('click', async () => {
+  if (!cleanSel.size) return;
+  setBusy(true, 'Cleaning');
+  const r = await window.api.engine('cleanrun', { ids: [...cleanSel], gameExe: cfg.gameExe });
+  setBusy(false, 'Ready');
+  if (r && r.ok) { asList(r.log).forEach((l) => log(l, 'ok')); toast(`FREED ${fmtMB(r.freedMB || 0)}`); loadClean(); }
+  else toast((r && r.msg) || 'Cleaning failed', true);
+});
+
+/* ---------- REPORTS: matches + crash guard ---------- */
+const g3 = (v, a, b) => (v <= a ? 'ok' : v <= b ? 'mid' : 'bad');
+async function loadReports() {
+  const [m, c] = await Promise.all([window.api.matchReport ? window.api.matchReport(cfg.gameExe) : null, window.api.crashes ? window.api.crashes() : null]);
+  const ms = m && m.ok ? asList(m.matches) : [];
+  if (!ms.length) $('#matchList').innerHTML = `<div class="muted">${esc((m && m.msg) || 'No matches in the game log yet - play one and come back.')}</div>`;
+  else {
+    const anyPerf = ms.some((x) => x.hasPerf);
+    $('#repState').textContent = `${ms.length} MATCHES`;
+    $('#matchList').innerHTML = ms.map((x) => {
+      const d = new Date(x.start * 1000), mins = Math.max(1, Math.round((x.end - x.start) / 60));
+      const when = d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const rank = x.finished && x.rank ? `#${x.rank}<small>OF ${x.total}</small>` : `—<small>LEFT</small>`;
+      const perf = x.hasPerf ? `<span>FPS <b>${Math.round(x.fps)}</b></span><span>1% LOW <b>${Math.round(x.low1)}</b></span><span>STUTTERS <b class="${g3(x.stutters, 3, 15)}">${x.stutters}</b></span>` : '';
+      return `<div class="mcard"><div class="mrank ${x.rank === 1 ? 'win' : ''}">${rank}</div><div>
+        <div class="mhead">${esc(x.map || 'Match')}${x.mode ? ' · ' + esc(x.mode.replace(',', ' · ')) : ''}<span>${esc(when)} · ${mins} min</span></div>
+        <div class="mstats"><span>KILLS <b>${x.kills}</b></span><span>PING <b class="${g3(x.pingAvg, 70, 110)}">${Math.round(x.pingAvg)} ms</b></span><span>JITTER <b class="${g3(x.jitter, 5, 15)}">${x.jitter} ms</b></span><span>SPIKES <b class="${g3(x.spikes, 1, 5)}">${x.spikes}</b></span><span>WORST <b>${Math.round(x.pingMax)} ms</b></span>${perf}</div>
+      </div></div>`;
+    }).join('') + (anyPerf ? '' : '<p class="muted tiny">FPS per match shows here once the game writes performance lines to its log (the launcher\'s Performance log uses the same data).</p>');
+  }
+  const cs = c && c.ok ? asList(c.crashes) : [];
+  $('#crashState').textContent = cs.length ? `${cs.length} CRASH${cs.length > 1 ? 'ES' : ''}` : 'NO CRASHES';
+  $('#crashState').className = 'fovstate' + (cs.length ? ' bad' : ' on');
+  $('#crashList').innerHTML = cs.length ? cs.map((x) => `<div class="ccard"><div class="ch">${esc(x.time)}<b>${esc(x.code)}</b></div><div class="cx">${esc(x.hint)}</div></div>`).join('') : '<div class="muted">No game crashes in the launcher log. </div>';
+  const dx = cs.length && cs[0].dxvk;
+  let lnow = lcur; if (dx && !lnow) lnow = await window.api.engine('launcherget');
+  $('#crashFix').style.display = dx && lnow && lnow.gpuBoost ? '' : 'none';
+}
+$('#reportRefresh').addEventListener('click', loadReports);
+$('#crashFix').addEventListener('click', async () => {
+  const ok = await applyLauncher({ gpuBoost: false });
+  if (ok) { toast('GPU BOOST (DXVK) TURNED OFF'); $('#crashFix').style.display = 'none'; }
+});
+window.hostCrash = (cr) => {
+  log(`The game crashed (${cr.code}). ${cr.hint}`, 'err');
+  toast('THE GAME CRASHED · SEE REPORTS', true);
+  $$('.tab').find((t) => t.dataset.page === 'report').click();
+};
+
+/* ---------- SHARE: settings profiles ---------- */
+let profPath = null;
+$('#profExport').addEventListener('click', async () => {
+  const name = $('#profName').value.trim() || 'My ROS settings';
+  const path = await window.api.pickSave(name.replace(/[\\/:*?"<>|]/g, '') + '.rosprofile');
+  if (!path) return;
+  const r = await window.api.engine('profileexport', { gameExe: cfg.gameExe, path, name, author: $('#profAuthor').value.trim() });
+  if (r && r.ok) { toast('PROFILE SAVED'); log(`${r.msg} ${path}`, 'ok'); window.api.showFile(path); }
+  else toast((r && r.msg) || 'Could not save', true);
+});
+$('#profOpen').addEventListener('click', async () => {
+  const path = await window.api.pickOpen(); if (!path) return;
+  const r = await window.api.engine('profileread', { path });
+  if (!r || !r.ok) { toast((r && r.msg) || 'Could not read that file', true); return; }
+  profPath = path;
+  const s = r.summary || {}; const L = r.launcher;
+  const rows = [['NAME', r.name], ['MADE BY', r.author || '—'], ['SAVED', r.created || '—'],
+    ['SENSITIVITY', s.avatarSensibilityH != null ? `${s.avatarSensibilityH} / ${s.avatarSensibilityV}` : '—'],
+    ['FIRST PERSON', s.avatarFPPSensibilityH ?? '—'], ['SCOPE', s.avatarEyeSensibilityH ?? '—'], ['FOV', s.fov ?? '—'],
+    ['AUTO AIM', s.isAutoAimOn == null ? '—' : s.isAutoAimOn ? 'On' : 'Off']];
+  if (L) rows.push(['LAUNCHER', `DXVK ${L.gpuBoost ? 'on' : 'off'} · cap ${capLabel(L.fpsCap)} · skins ${L.showOtherSkins === false ? 'off' : 'on'}`]);
+  $('#profPreview').innerHTML = rows.map(([k, v]) => `<div class="spec"><span>${esc(k)}</span><div>${esc(v)}</div></div>`).join('');
+  $('#profLaunchRow').style.display = L ? '' : 'none'; $('#profLaunch').checked = false;
+  $('#profApply').style.display = '';
+});
+$('#profApply').addEventListener('click', async () => {
+  if (!profPath) return;
+  setBusy(true, 'Applying');
+  const r = await window.api.engine('profileimport', { gameExe: cfg.gameExe, path: profPath, launcher: $('#profLaunch').checked });
+  setBusy(false, 'Ready');
+  if (r && r.ok) { toast('PROFILE APPLIED'); log(r.msg, 'ok'); } else toast((r && r.msg) || 'Could not apply', true);
+});
+$('#profRestore').addEventListener('click', async () => {
+  const r = await window.api.engine('profilerestore', { gameExe: cfg.gameExe });
+  if (r && r.ok) { toast('OLD SETTINGS RESTORED'); log(r.msg, 'ok'); } else toast((r && r.msg) || 'Nothing to undo', true);
+});
+
+/* ---------- optimize (with overlay) ---------- */
+async function optimize() {
+  setBusy(true, 'Boosting');
+  const ov = $('#overlay'); const steps = $('#ovSteps');
+  steps.innerHTML = ''; ov.className = 'overlay show'; $('#ovTitle').textContent = 'BOOSTING';
+  window.bgBoost = 1;
+  const t = cfg.toggles;
+  const [r] = await Promise.all([
+    window.api.engine('optimize', {
+      gameExe: cfg.gameExe, gpu: !!t.gpu && toggleAvailable('gpu'), power: !!t.power, gamebar: !!t.gamebar,
+      gamemode: !!t.gamemode, fso: !!t.fso, temp: !!t.temp, pcores: !!t.pcores && toggleAvailable('pcores'), wifi: !!t.wifi && toggleAvailable('wifi'), downloaders: !!t.downloaders, close: cfg.close || []
+    }),
+    sleep(900)
+  ]);
+  const lines = r && r.ok ? r.log || [] : ['Optimize failed: ' + (r && r.msg)];
+  for (const l of lines) {
+    const li = document.createElement('li'); li.textContent = l;
+    if (!(r && r.ok)) li.className = 'err';
+    steps.appendChild(li); log(l, r && r.ok ? 'ok' : 'err');
+    await sleep(260);
+  }
+  ov.classList.add('done'); $('#ovTitle').textContent = r && r.ok ? 'BOOSTED' : 'ERROR';
+  window.bgBoost = 0;
+  await sleep(1100);
+  ov.className = 'overlay';
+  setBusy(false, r && r.ok ? 'Boosted' : 'Error');
+  loadSys();
+  return r && r.ok;
+}
+$('#btnOptimize').addEventListener('click', async () => { if (!busy) await optimize(); });
+$('#btnPlay').addEventListener('click', async () => {
+  if (busy) return;
+  if (!cfg.gameExe && !cfg.launcherExe) { toast('GAME NOT FOUND - SET IT IN SETTINGS', true); return; }
+  await optimize();
+  if (lastRun.game) { toast('RUNNING GAME BOOSTED'); return; }
+  if (lastRun.launcher) { toast('BOOSTED · LAUNCHER ALREADY OPEN'); return; }
+  if (cfg.autoLauncher && (cfg.edition || '').includes('REBORN')) {
+    if (!lcur) lcur = await window.api.engine('launcherget');
+    if (lcur && lcur.found) await applyLauncher(recommendLauncher(cfg.lprof || 'best'), true);
+  }
+  const target = cfg.launcherExe || cfg.gameExe;
+  const r = await window.api.launch(target);
+  if (!r.ok) { toast(r.msg, true); log(r.msg, 'err'); return; }
+  log('Starting ' + target, 'ok');
+  setBusy(false, 'Launching');
+  toast('LAUNCHING ' + (cfg.edition || 'ROS') + ' · GLHF');
+  if (cfg.minimizeAfter) setTimeout(() => window.api.minimize(), 4000);
+});
+
+$('#undoAll').addEventListener('click', async () => {
+  setBusy(true, 'Undoing');
+  const r = await window.api.engine('undo');
+  setBusy(false, 'Ready');
+  if (r && r.ok) { const m = r.count ? 'All tweaks undone.' : 'Nothing to undo.'; log(m, 'ok'); toast(m.toUpperCase()); loadSys(); }
+  else toast('UNDO FAILED', true);
+});
+$('#optMinimize').addEventListener('change', (e) => { cfg.minimizeAfter = e.target.checked; save(); });
+$('#optPriority').addEventListener('change', (e) => { cfg.priority = e.target.checked; save(); });
+$('#optOnTop').addEventListener('change', (e) => { cfg.onTop = e.target.checked; save(); window.api.onTop(cfg.onTop); });
+
+/* ---------- live game status (optimizer stays usable while launcher/game run) ---------- */
+let lastRun = {};
+async function pollRunning() {
+  if (!window.api.running) return;
+  const r = await window.api.running([cfg.gameExe, cfg.launcherExe]);
+  const game = !!r[cfg.gameExe], launcher = !!r[cfg.launcherExe];
+  if (!busy) $('#barStatus').textContent = game ? 'IN GAME' : launcher ? 'LAUNCHER OPEN' : 'READY';
+  $('#btnPlay').querySelector('b').textContent = game ? 'BOOST' : 'PLAY';
+  $('#btnPlay').querySelector('small').textContent = game ? 'BOOST THE RUNNING GAME' : 'OPTIMIZE & LAUNCH';
+  if (game && !lastRun.game) { log('Game is running.', 'ok'); if (!cfg.autoMode && (cfg.priority || cfg.toggles.pcores)) window.api.engine('priority', { gameExe: cfg.gameExe, pcores: !!cfg.toggles.pcores && toggleAvailable('pcores') }).then((p) => { if (p && p.ok) log('Game set to Above Normal priority (same as the ROS launcher).', 'ok'); if (p && p.pcores && String(p.pcores).startsWith('ok')) log('Game locked to the fast P-cores.', 'ok'); }); }
+  if (!game && lastRun.game) log('Game closed.');
+  lastRun = { game, launcher };
+}
+setInterval(pollRunning, 4000);
+
+
+/* ---------- auto mode, tray, updates (native host) ---------- */
+async function initHost() {
+  const lite = !!window.api.lite;
+  ['#optAuto', '#optStartup', '#optTray'].forEach((id) => { $(id).closest('label').style.display = lite ? '' : 'none'; });
+  if (!lite) { $('#updText').textContent = 'Auto mode and updates need ROS Optimizer 2.0.'; $('#updCheck').style.display = 'none'; return; }
+  $('#optAuto').checked = !!cfg.autoMode;
+  $('#optTray').checked = cfg.trayOnClose !== false;
+  if (cfg.trayOnClose === undefined) { cfg.trayOnClose = true; save(); }
+  $('#optStartup').checked = !!(await window.api.getAutoStart());
+  if (cfg.onTop) window.api.onTop(true);
+  const info = (await window.api.appInfo()) || {};
+  $('#updText').textContent = `Version ${info.version || '?'}${info.installed ? ' · installed' : ' · running without install'}`;
+  checkUpdates(true);
+}
+$('#optAuto').addEventListener('change', (e) => { cfg.autoMode = e.target.checked; save(); toast(cfg.autoMode ? 'AUTO MODE ON · BOOSTS WHEN ROS STARTS' : 'AUTO MODE OFF'); });
+$('#optTray').addEventListener('change', (e) => { cfg.trayOnClose = e.target.checked; save(); });
+$('#optStartup').addEventListener('change', async (e) => { const ok = await window.api.setAutoStart(e.target.checked); if (!ok) { e.target.checked = !e.target.checked; toast('COULD NOT CHANGE STARTUP', true); } });
+let updInfo = null;
+async function checkUpdates(quiet) {
+  const r = await window.api.checkUpdate();
+  updInfo = r;
+  if (!r || !r.enabled) { if (!quiet) toast('UPDATE CHECK IS NOT SET UP YET'); $('#updState').textContent = ''; return; }
+  if (r.error) { $('#updState').textContent = 'OFFLINE'; if (!quiet) toast(r.error.toUpperCase(), true); return; }
+  if (r.newer) {
+    $('#updState').textContent = 'UPDATE ' + r.latest; $('#updState').className = 'fovstate on';
+    $('#updGet').style.display = ''; log(`Update available: ${r.latest}${r.notes ? ' - ' + r.notes : ''}`, 'ok');
+    if (quiet) toast('ROS OPTIMIZER ' + r.latest + ' IS OUT · SETTINGS > UPDATES');
+  } else { $('#updState').textContent = 'UP TO DATE'; $('#updState').className = 'fovstate on'; if (!quiet) toast('YOU HAVE THE LATEST VERSION'); }
+}
+$('#updCheck').addEventListener('click', () => checkUpdates(false));
+$('#updGet').addEventListener('click', () => updInfo && updInfo.url && window.api.openUrl(updInfo.url));
+// calls from the native host
+window.hostLog = (m, c) => log(m, c);
+window.hostRefresh = () => { loadSys(); };
+window.hostShown = () => { if ($('#page-network').classList.contains('active')) drawPing(); };
+window.hostConfigChanged = async () => { const c = await window.api.getConfig(); cfg.autoMode = !!c.autoMode; $('#optAuto').checked = cfg.autoMode; };
+
+/* ---------- start ---------- */
+(async function init() {
+  cfg = await window.api.getConfig();
+  cfg.toggles = cfg.toggles || { ...PRESETS.max };
+  if (cfg.toggles.pcores === undefined) cfg.toggles.pcores = true;
+  if (cfg.toggles.wifi === undefined) cfg.toggles.wifi = true;
+  if (cfg.toggles.downloaders === undefined) cfg.toggles.downloaders = true;
+  if (cfg.minimizeAfter === undefined || cfg.v < 13) cfg.minimizeAfter = false;
+  cfg.v = 13;
+  $('#optOnTop').checked = !!cfg.onTop;
+  if (cfg.autoLauncher === undefined) cfg.autoLauncher = true;
+  $('#optAutoLauncher').checked = cfg.autoLauncher;
+  lprof = cfg.lprof || 'best';
+  if (cfg.priority === undefined) cfg.priority = true;
+  $('#optMinimize').checked = cfg.minimizeAfter;
+  $('#optPriority').checked = cfg.priority;
+  renderToggles(); renderGame();
+  log('ROS Optimizer started.');
+  await detectGame(false);
+  await loadSys();
+  initHost();
+  loadNet();
+  pollRunning();
+})();
