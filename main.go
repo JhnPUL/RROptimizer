@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.3.0"
+const AppVersion = "2.4.0"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -305,8 +305,10 @@ func boostNow(reason string) {
 		"gameExe": cfgStr(c, "gameExe"), "gpu": b("gpu"), "power": b("power"), "gamebar": b("gamebar"),
 		"gamemode": b("gamemode"), "fso": b("fso"), "temp": false, "pcores": b("pcores"),
 		"wifi": b("wifi"), "downloaders": b("downloaders"), "close": closeList,
+		"timer": b("timer"), "memclean": b("memclean"), "allowAdmin": false,
 	})
 	if m, ok := r.(map[string]interface{}); ok && m["ok"] == true {
+		recordBoost(true)
 		jsLog(reason+": boost applied.", "ok")
 		if lines, ok := m["log"].([]interface{}); ok {
 			for _, l := range lines {
@@ -332,6 +334,7 @@ func autoWatch() {
 		names := runningNames()
 		on := names[strings.ToLower(filepath.Base(exe))]
 		overlayApply(on)
+		perfTick(c, on)
 		autoMu.Lock()
 		was := gameWasOn
 		gameWasOn = on
@@ -364,6 +367,7 @@ func autoWatch() {
 		}
 		if !on && was {
 			runEngine("relax", nil)
+			recordBoost(false)
 			jsLog("Auto mode: ROS closed - power plan and Wi-Fi back to normal.", "ok")
 			systray.SetTooltip("ROS Optimizer - waiting for ROS")
 			eval("window.hostRefresh && window.hostRefresh()")
@@ -586,6 +590,7 @@ func main() {
 	go overlayThread()
 	go overlayPinger()
 	go cleanupOldExe()
+	go livePerfLoop()
 	go autoUpdateLoop()
 	justUpdated = strings.Contains(args, "--updated")
 
@@ -596,6 +601,7 @@ func main() {
 	w.Run()
 	quitting = true
 	systray.Quit()
+	timerBoost(false)
 	stopEngines()
 	logf("INFO", "ROS Optimizer closed")
 }
@@ -636,7 +642,18 @@ func trayReady() {
 }
 
 func bind() {
-	w.Bind("go_engine", func(action string, data interface{}) interface{} { return runEngine(action, data) })
+	w.Bind("go_engine", func(action string, data interface{}) interface{} {
+		r := runEngine(action, data)
+		if m, ok := r.(map[string]interface{}); ok && m["ok"] == true {
+			switch action {
+			case "optimize":
+				recordBoost(true)
+			case "undo", "relax":
+				recordBoost(false)
+			}
+		}
+		return r
+	})
 	w.Bind("go_getConfig", func() map[string]interface{} { return readConfig() })
 	w.Bind("go_setConfig", func(m map[string]interface{}) bool { writeConfig(m); return true })
 	w.Bind("ui_win", func(cmd string) bool {

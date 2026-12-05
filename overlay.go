@@ -361,6 +361,17 @@ func buildSegments() []ovSeg {
 	} else {
 		s = append(s, ovSeg{"--ms", white})
 	}
+	if fps, low, ok := livePerf(); ok {
+		s = append(s, bar)
+		if small {
+			s = append(s, ovSeg{fmt.Sprintf("%d", int(fps+0.5)), level(-fps, -60, -45)}, ovSeg{"fps", label})
+		} else {
+			s = append(s, ovSeg{"FPS ", label}, ovSeg{fmt.Sprintf("%d", int(fps+0.5)), level(-fps, -60, -45)})
+		}
+		if low > 0 {
+			s = append(s, gap, ovSeg{"1% ", label}, ovSeg{fmt.Sprintf("%d", int(low+0.5)), level(-low, -45, -30)})
+		}
+	}
 	if st.stats {
 		s = append(s, bar)
 		first := true

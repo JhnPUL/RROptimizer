@@ -360,3 +360,10 @@ select { flex: 1; min-width: 0; background: var(--panel2); color: var(--text); b
 .upd-msg { margin-top: 12px; font-size: 13px; }
 .upd-hint { margin-top: 6px; font-size: 11px; color: var(--muted); }
 .upd-box .sbtn { margin-top: 16px; }
+
+/* boost benchmark */
+.bench-verdict { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--y); background: rgba(255,255,255,.03); font-size: 13px; }
+.bench-verdict.good { border-color: var(--g); } .bench-verdict.bad { border-color: var(--r); }
+.bench-steps { margin: 6px 0 0 18px; font-size: 13px; line-height: 1.7; }
+.mtag { font-size: 10px; letter-spacing: 1px; padding: 1px 6px; margin-left: 8px; border: 1px solid var(--line); color: var(--muted); font-family: var(--head); }
+.mtag.on { color: var(--y); border-color: var(--y); }

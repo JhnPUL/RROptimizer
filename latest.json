@@ -1,7 +1,7 @@
 {
-  "version": "2.3.0",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.3.0.zip",
-  "sha256": "f52232096587c3a3832b2abb107389aff494a8411ad23b22f5d7c7c4b9af9a32",
-  "setupSha256": "7bd8db6371af86017012212678d57dba59d4ecffd8582671977925f7602a7983",
-  "notes": "Updates now install inside the app: no more downloading. It never restarts during a match."
+  "version": "2.4.0",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.4.0.zip",
+  "sha256": "4ff85230486782f9d143403f7cefb8ae2dac15bf137661ab2b4e30a43583eb49",
+  "setupSha256": "1a5c671e96991bb3bc62d2a56596180527bbf6de8b887eec79d23873f158774a",
+  "notes": "Timer boost, RAM cleaner, FPS and 1% low in the overlay, Boost benchmark (off vs on) in Reports."
 }

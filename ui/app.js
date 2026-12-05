@@ -18,6 +18,8 @@ const TOGGLES = [
   { id: 'power', title: 'MAX POWER PLAN', desc: 'High / Ultimate performance so the CPU never slows down.', rec: true },
   { id: 'gamebar', title: 'KILL RECORDING', desc: 'Turns off Game Bar background capture that causes stutter.', rec: true },
   { id: 'pcores', title: 'FAST CORES ONLY', desc: 'Keeps ROS on the fast P-cores of your CPU. ROS leans on one core, so this targets your real bottleneck.', rec: true },
+  { id: 'timer', title: 'TIMER BOOST', desc: 'Windows timer at 0.5 ms while ROS runs, so frames come out more evenly. Back to normal when ROS closes. Needs a one-time admin OK.', rec: true },
+  { id: 'memclean', title: 'RAM CLEANER', desc: 'If free RAM gets low mid-match, empties the Windows standby cache to stop hitches. Only drops cached files, never your data. Needs a one-time admin OK.', rec: true },
   { id: 'gamemode', title: 'GAME MODE', desc: 'Windows puts the game first and pauses background work.', rec: true },
   { id: 'wifi', title: 'WI-FI FULL POWER', desc: 'Stops Wi-Fi power saving, a common cause of ping spikes and jitter on laptops.', rec: true },
   { id: 'downloaders', title: 'PAUSE DOWNLOADERS', desc: 'Closes OneDrive, Steam, Epic, torrents and updaters that eat bandwidth mid-match.', rec: true },
@@ -25,8 +27,8 @@ const TOGGLES = [
   { id: 'temp', title: 'CLEAN TEMP FILES', desc: 'Deletes leftover temporary files. Files in use are skipped.' }
 ];
 const PRESETS = {
-  max: { gpu: true, power: true, gamebar: true, pcores: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
-  safe: { gpu: true, power: false, gamebar: false, pcores: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
+  max: { gpu: true, power: true, gamebar: true, pcores: true, timer: true, memclean: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
+  safe: { gpu: true, power: false, gamebar: false, pcores: false, timer: true, memclean: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
 };
 
 /* ---------- helpers ---------- */
@@ -518,6 +520,35 @@ function changeTimeline(crashInfo) {
   return ev.sort((a, b) => b.t - a.t);
 }
 function avgOf(ms, k) { const v = ms.map((m) => m[k]).filter((x) => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
+function renderBench(ms) {
+  const box = $('#benchBox'), st = $('#benchState');
+  const off = ms.filter((m) => m.boost === 'off').slice(0, 5), on = ms.filter((m) => m.boost === 'on').slice(0, 5);
+  const steps = `<ol class="bench-steps"><li>Press <b>UNDO</b> in BOOST and play a match (boost off)${off.length ? ' ✓' : ''}.</li><li>Press <b>BOOST</b> (or turn on Auto mode) and play a match${on.length ? ' ✓' : ''}.</li><li>Come back here: the optimizer compares them. Same map and time of day gives the fairest result.</li></ol>`;
+  if (!off.length || !on.length) {
+    st.textContent = `${off.length} OFF · ${on.length} ON`; st.className = 'fovstate';
+    box.innerHTML = `<div class="muted">Prove the boost works on your PC with 2 matches:</div>${steps}`;
+    return;
+  }
+  const perf = off.some((m) => m.hasPerf) && on.some((m) => m.hasPerf);
+  const rows = [];
+  if (perf) rows.push(['AVG FPS', 'fps', '', false], ['1% LOW FPS', 'low1', '', false], ['STUTTERS / MATCH', 'stutters', '', true]);
+  rows.push(['AVG PING', 'pingAvg', ' ms', true], ['JITTER', 'jitter', ' ms', true], ['SPIKES / MATCH', 'spikes', '', true]);
+  let score = 0, counted = 0;
+  const html = rows.map(([label, k, unit, lowerBetter]) => {
+    const b = avgOf(off.filter((m) => k === 'fps' || k === 'low1' || k === 'stutters' ? m.hasPerf : true), k), a = avgOf(on.filter((m) => k === 'fps' || k === 'low1' || k === 'stutters' ? m.hasPerf : true), k);
+    if (b == null || a == null) return '';
+    const d = a - b, rel = b ? Math.abs(d) / Math.abs(b) : 0, good = lowerBetter ? d < 0 : d > 0, fmt = (v) => (Math.abs(v) >= 10 ? Math.round(v) : v.toFixed(1));
+    if (rel >= 0.05) { score += good ? 1 : -1; } counted++;
+    const pct = b ? ` (${d > 0 ? '+' : ''}${Math.round((d / b) * 100)}%)` : '';
+    return `<div class="cmprow"><span>${label}</span><b>${fmt(b)}${unit}</b><b>${fmt(a)}${unit}</b><em class="${rel < 0.05 ? '' : good ? 'good' : 'bad'}">${d > 0 ? '+' : ''}${fmt(d)}${pct}</em></div>`;
+  }).join('');
+  const few = off.length < 2 || on.length < 2;
+  const verdict = score >= 2 ? ['good', 'The boost is helping on this PC.'] : score <= -2 ? ['bad', 'Boost on was worse. Try the SAFE preset, or turn off one switch at a time to find the one that hurts.'] : ['', 'No clear difference yet - ROS is mostly limited by its own engine. Play a few more matches for a fairer picture.'];
+  st.textContent = verdict[0] === 'good' ? 'BOOST HELPS' : verdict[0] === 'bad' ? 'CHECK SETTINGS' : 'NO CLEAR CHANGE';
+  st.className = 'fovstate' + (verdict[0] === 'good' ? ' on' : verdict[0] === 'bad' ? ' bad' : '');
+  box.innerHTML = `<div class="cmprow cmphead"><span>${off.length} OFF · ${on.length} ON (last 5 each)</span><span>BOOST OFF</span><span>BOOST ON</span><span>CHANGE</span></div>${html}
+    <div class="bench-verdict ${verdict[0]}">${verdict[1]}${few ? ' Only 1 match on one side - one more each makes it more reliable.' : ''}${perf ? '' : ' FPS shows once the game logs performance during both kinds of matches.'}</div>`;
+}
 function renderCompare(ms, events) {
   const sel = $('#cmpSel'), box = $('#cmpBox');
   const usable = events.filter((e) => ms.some((m) => m.start > e.t) && ms.filter((m) => m.end < e.t).length >= 1);
@@ -586,11 +617,12 @@ async function loadReports() {
       const rank = x.finished && x.rank ? `#${x.rank}<small>OF ${x.total}</small>` : `—<small>LEFT</small>`;
       const perf = x.hasPerf ? `<span>FPS <b>${Math.round(x.fps)}</b></span><span>1% LOW <b>${Math.round(x.low1)}</b></span><span>STUTTERS <b class="${g3(x.stutters, 3, 15)}">${x.stutters}</b></span>` : '';
       return `<div class="mcard"><div class="mrank ${x.rank === 1 ? 'win' : ''}">${rank}</div><div>
-        <div class="mhead">${esc(x.map || 'Match')}${x.mode ? ' · ' + esc(x.mode.replace(',', ' · ')) : ''}<span>${esc(when)} · ${mins} min</span></div>
+        <div class="mhead">${esc(x.map || 'Match')}${x.mode ? ' · ' + esc(x.mode.replace(',', ' · ')) : ''}${x.boost ? `<i class="mtag ${x.boost === 'on' ? 'on' : ''}">BOOST ${x.boost.toUpperCase()}</i>` : ''}<span>${esc(when)} · ${mins} min</span></div>
         <div class="mstats"><span>KILLS <b>${x.kills}</b></span><span>PING <b class="${g3(x.pingAvg, 70, 110)}">${Math.round(x.pingAvg)} ms</b></span><span>JITTER <b class="${g3(x.jitter, 5, 15)}">${x.jitter} ms</b></span><span>SPIKES <b class="${g3(x.spikes, 1, 5)}">${x.spikes}</b></span><span>WORST <b>${Math.round(x.pingMax)} ms</b></span>${perf}</div>
       </div></div>`;
     }).join('') + (anyPerf ? '' : '<p class="muted tiny">FPS per match shows here once the game writes performance lines to its log (the launcher\'s Performance log uses the same data).</p>');
   }
+  renderBench(ms);
   const cs = c && c.ok ? asList(c.crashes) : [];
   $('#crashState').textContent = cs.length ? `${cs.length} CRASH${cs.length > 1 ? 'ES' : ''}` : 'NO CRASHES';
   $('#crashState').className = 'fovstate' + (cs.length ? ' bad' : ' on');
@@ -716,7 +748,8 @@ async function optimize() {
   const [r] = await Promise.all([
     window.api.engine('optimize', {
       gameExe: cfg.gameExe, gpu: !!t.gpu && toggleAvailable('gpu'), power: !!t.power, gamebar: !!t.gamebar,
-      gamemode: !!t.gamemode, fso: !!t.fso, temp: !!t.temp, pcores: !!t.pcores && toggleAvailable('pcores'), wifi: !!t.wifi && toggleAvailable('wifi'), downloaders: !!t.downloaders, close: cfg.close || []
+      gamemode: !!t.gamemode, fso: !!t.fso, temp: !!t.temp, pcores: !!t.pcores && toggleAvailable('pcores'), wifi: !!t.wifi && toggleAvailable('wifi'), downloaders: !!t.downloaders, close: cfg.close || [],
+      timer: !!t.timer, memclean: !!t.memclean, allowAdmin: true
     }),
     sleep(900)
   ]);
@@ -763,7 +796,7 @@ $('#undoAll').addEventListener('click', async () => {
   setBusy(true, 'Undoing');
   const r = await window.api.engine('undo');
   setBusy(false, 'Ready');
-  if (r && r.ok) { const m = r.count ? 'All tweaks undone.' : 'Nothing to undo.'; log(m, 'ok'); toast(m.toUpperCase()); loadSys(); }
+  if (r && r.ok) { const m = r.count ? 'All tweaks undone.' : 'Nothing to undo.'; log(m, 'ok'); if (r.note) log(r.note, 'warn'); toast(m.toUpperCase()); loadSys(); }
   else toast('UNDO FAILED', true);
 });
 $('#optMinimize').addEventListener('change', (e) => { cfg.minimizeAfter = e.target.checked; save(); });
@@ -873,6 +906,8 @@ $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e
   if (cfg.toggles.pcores === undefined) cfg.toggles.pcores = true;
   if (cfg.toggles.wifi === undefined) cfg.toggles.wifi = true;
   if (cfg.toggles.downloaders === undefined) cfg.toggles.downloaders = true;
+  if (cfg.toggles.timer === undefined) cfg.toggles.timer = true;
+  if (cfg.toggles.memclean === undefined) cfg.toggles.memclean = true;
   if (cfg.minimizeAfter === undefined || cfg.v < 13) cfg.minimizeAfter = false;
   cfg.v = 13;
   $('#optOnTop').checked = !!cfg.onTop;

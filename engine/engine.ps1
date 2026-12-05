@@ -436,7 +436,8 @@ function Set-Fov($file, $line, $rx, $value) {
 # Run this same action again as administrator (for files inside Program Files)
 function Invoke-Elevated($action) {
     $tmp = Join-Path $env:TEMP ("rosopt-" + [guid]::NewGuid().ToString('N') + '.json')
-    $argList = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Action $action -Data $Data -Out `"$tmp`""
+    $argList = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Action $action -Out `"$tmp`""
+    if ($Data) { $argList += " -Data $Data" }
     try { Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -WindowStyle Hidden -Wait -ErrorAction Stop }
     catch { return @{ ok = $false; msg = 'Administrator permission was not given.' } }
     if (Test-Path $tmp) { $r = Get-Content $tmp -Raw | ConvertFrom-Json; Remove-Item $tmp -Force; return $r }
@@ -746,6 +747,54 @@ function Restore-RosBackup([string]$exe) {
     return @{ ok = $true; msg = 'Your settings from before the last import are back.' }
 }
 
+# ---------------- timer boost + RAM cleaner (one-time admin setup) ----------------
+$MemTask = 'ROS Optimizer RAM Cleaner'
+$PerfMarker = Join-Path $DataDir 'perfsetup.json'
+$KernelKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
+function Test-PerfSetup {
+    schtasks.exe /query /tn $MemTask 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+function Install-PerfSetup {
+    $info = @{ timerKeyOld = $null; timerKeySet = $false }
+    $build = [Environment]::OSVersion.Version.Build
+    if ($build -ge 22000) {
+        # Windows 11: let the game benefit from a finer timer while ROS Optimizer holds one
+        $info.timerKeyOld = Get-RegValue $KernelKey 'GlobalTimerResolutionRequests'
+        if (-not (Test-Path $KernelKey)) { New-Item -Path $KernelKey -Force | Out-Null }
+        New-ItemProperty -LiteralPath $KernelKey -Name 'GlobalTimerResolutionRequests' -Value 1 -PropertyType DWord -Force | Out-Null
+        $info.timerKeySet = $true
+    }
+    # RAM cleaner: a fixed command stored inside the task itself (no script file anyone could change)
+    $cs = 'using System;using System.Runtime.InteropServices;public static class RosMem{[DllImport("ntdll.dll")]public static extern int RtlAdjustPrivilege(int p,bool e,bool t,out bool w);[DllImport("ntdll.dll")]public static extern int NtSetSystemInformation(int c,ref int i,int l);public static int Purge(){bool w;RtlAdjustPrivilege(13,true,false,out w);int cmd=4;return NtSetSystemInformation(80,ref cmd,4);}}'
+    $cmd = "Add-Type -TypeDefinition '$cs'; [void][RosMem]::Purge()"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $enc"
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew
+    $user = "$env:USERDOMAIN\$env:USERNAME"
+    try {
+        # S4U: runs in the background with no window, so it never pops up over the game
+        $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Highest
+        Register-ScheduledTask -TaskName $MemTask -Action $act -Principal $pr -Settings $set -Description 'Empties the Windows standby cache during Rules of Survival matches when free RAM is low. Made by ROS Optimizer.' -Force -ErrorAction Stop | Out-Null
+    } catch {
+        $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $enc"
+        $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        Register-ScheduledTask -TaskName $MemTask -Action $act -Principal $pr -Settings $set -Description 'Empties the Windows standby cache during Rules of Survival matches when free RAM is low. Made by ROS Optimizer.' -Force | Out-Null
+    }
+    [IO.File]::WriteAllText($PerfMarker, (ConvertTo-Json $info -Compress))
+}
+function Remove-PerfSetup {
+    Unregister-ScheduledTask -TaskName $MemTask -Confirm:$false -ErrorAction SilentlyContinue
+    if (Test-Path $PerfMarker) {
+        $info = Get-Content $PerfMarker -Raw | ConvertFrom-Json
+        if ($info.timerKeySet) {
+            if ($null -eq $info.timerKeyOld) { Remove-ItemProperty -LiteralPath $KernelKey -Name 'GlobalTimerResolutionRequests' -ErrorAction SilentlyContinue }
+            else { New-ItemProperty -LiteralPath $KernelKey -Name 'GlobalTimerResolutionRequests' -Value ([int]$info.timerKeyOld) -PropertyType DWord -Force | Out-Null }
+        }
+        Remove-Item $PerfMarker -Force
+    }
+}
+
 # ---------------- actions ----------------
 function Invoke-Action([string]$Action) {
 switch ($Action) {
@@ -819,8 +868,30 @@ switch ($Action) {
             if ($fcr -like 'ok:*') { $log.Add("Game locked to the $($fcr.Substring(3)) fastest CPU threads (P-cores).") }
             elseif ($fcr -eq 'failed') { $log.Add('Could not move the game to the P-cores (the game blocked it).') }
         }
+        if ($P.timer -or $P.memclean) {
+            $ready = Test-Path $PerfMarker
+            if (-not $ready -and $P.allowAdmin) {
+                $log.Add('Timer boost / RAM cleaner: asking Windows for a one-time admin OK...')
+                $er = Invoke-Elevated 'perfsetup'
+                $ready = [bool]($er -and $er.ok)
+                if (-not $ready) { $log.Add('Timer boost / RAM cleaner were not set up: ' + "$($er.msg)") }
+            }
+            if ($ready) {
+                if ($P.timer) { $log.Add('Timer boost ready: Windows timer goes to 0.5 ms while ROS runs.') }
+                if ($P.memclean) { $log.Add('RAM cleaner ready: empties the standby cache mid-match if free RAM gets low.') }
+            } elseif (-not $P.allowAdmin) { $log.Add('Timer boost / RAM cleaner need a one-time OK: press BOOST in the app once.') }
+        }
         Save-State $state
         Emit @{ ok = $true; log = @($log) }
+    }
+
+    'perfsetup' {
+        try { Install-PerfSetup; Emit @{ ok = $true } }
+        catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
+    }
+    'perfremove' {
+        try { Remove-PerfSetup; Emit @{ ok = $true } }
+        catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
     }
 
     'priority' {
@@ -851,7 +922,12 @@ switch ($Action) {
         if ($state.PowerScheme) { powercfg /setactive $state.PowerScheme 2>&1 | Out-Null; $count++ }
         if ($state.WifiPower) { Set-WifiPower $state.WifiPower.ac $state.WifiPower.dc; $count++ }
         Remove-Item $StateFile -Force -ErrorAction SilentlyContinue
-        Emit @{ ok = $true; count = $count }
+        $perfMsg = $null
+        if (Test-Path $PerfMarker) {
+            $er = Invoke-Elevated 'perfremove'
+            if ($er -and $er.ok) { $count++ } else { $perfMsg = 'Timer boost / RAM cleaner setup was kept (admin OK not given).' }
+        }
+        Emit @{ ok = $true; count = $count; note = $perfMsg }
     }
 
     'fovscan' { Emit (Find-Fov @($P.roots)) }

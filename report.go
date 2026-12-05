@@ -45,6 +45,7 @@ type match struct {
 	Stutters int     `json:"stutters"`
 	Worst    float64 `json:"worstMs"`
 	HasPerf  bool    `json:"hasPerf"`
+	Boost    string  `json:"boost"`
 	pings    []float64
 	perf     []perfWin
 }
@@ -224,16 +225,18 @@ func matchReport(exe string) interface{} {
 		matches = append(matches, cur)
 	}
 	out := []*match{}
+	hist := readHist()
 	for _, m := range matches {
 		if m.End-m.Start < 30 && !m.Finished {
 			continue // matching that never started
 		}
 		finish(m)
+		m.Boost = boostedAt(hist, m.Start)
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Start > out[j].Start })
-	if len(out) > 20 {
-		out = out[:20]
+	if len(out) > 40 {
+		out = out[:40]
 	}
 	return map[string]interface{}{"ok": true, "matches": out}
 }
