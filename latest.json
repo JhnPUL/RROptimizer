@@ -1,7 +1,7 @@
 {
-  "version": "2.6.0",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.6.0.zip",
-  "sha256": "31546124abcfe4791a8df3cefcf7201170e673b816b847d5de7bde011cf6cbad",
-  "setupSha256": "49552b77b5df7b623061d2a0b966d135d3d6f8b2ae9a6d56f922fc8bf719adeb",
-  "notes": "Smart Setup: checks your PC (even potato laptops) and sets everything to match. Share tab removed."
+  "version": "2.6.1",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.6.1.zip",
+  "sha256": "f8d1139054a2911fa604df1475ea540126d61266f14be6039fd480b1f5b8878f",
+  "setupSha256": "520e30722854514a18e0551212a2fb6b8212186bcb8adce1b555ad08c5b44b7b",
+  "notes": "Simple mode: just Smart Setup, Need help and PLAY. PRO MODE in the top bar shows all settings."
 }

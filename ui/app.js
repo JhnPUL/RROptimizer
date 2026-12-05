@@ -167,8 +167,8 @@ async function detectGame(manual) {
   const r = await window.api.engine('detect');
   setBusy(false, 'Ready');
   if (!r || r.ok === false) {
-    log(`The optimizer's engine (PowerShell) did not answer: ${(r && r.msg) || 'no reply'}. Antivirus or a Windows policy may be blocking it. Go to SYSTEM > COPY FOR DISCORD and send it.`, 'err');
-    toast('ENGINE BLOCKED? · SYSTEM > COPY FOR DISCORD', true);
+    log(`The optimizer's engine (PowerShell) did not answer: ${(r && r.msg) || 'no reply'}. Antivirus or a Windows policy may be blocking it. Go to HOME > NEED HELP? and send it.`, 'err');
+    toast('ENGINE BLOCKED? · PRESS NEED HELP?', true);
   }
   detected = { editions: asList(r && r.editions), games: asList(r && r.games), launchers: asList(r && r.launchers) };
   const eds = detected.editions;
@@ -723,6 +723,7 @@ window.hostCrash = async (cr) => {
       return;
     }
   }
+  if (cfg.uiMode === 'simple') { toast(cr.atStart ? 'THE GAME DID NOT START · PRESS NEED HELP?' : 'THE GAME CRASHED · PRESS NEED HELP?', true); return; }
   toast(cr.atStart ? 'THE GAME DID NOT START · SEE REPORTS' : 'THE GAME CRASHED · SEE REPORTS', true);
   $$('.tab').find((t) => t.dataset.page === 'report').click();
 };
@@ -804,6 +805,19 @@ async function applySmart() {
   loadDxvk(); loadGfx();
 }
 $('#smartBtn').addEventListener('click', openSmart);
+$('#helpBtn').addEventListener('click', async () => { await copyReport(); log('Paste it (Ctrl+V) in your clan Discord so someone can help.', 'ok'); });
+/* simple / pro mode */
+function applyMode() {
+  const simple = cfg.uiMode === 'simple';
+  document.body.classList.toggle('simple', simple);
+  $('#modeBtn').textContent = simple ? 'PRO MODE' : 'SIMPLE MODE';
+  $('#modeBtn').title = simple ? 'Show all tabs and settings' : 'Show only Home and PLAY';
+  if (simple && !$('#page-home').classList.contains('active')) $$('.tab').find((t) => t.dataset.page === 'home').click();
+}
+$('#modeBtn').addEventListener('click', () => {
+  cfg.uiMode = cfg.uiMode === 'simple' ? 'pro' : 'simple'; save(); applyMode();
+  toast(cfg.uiMode === 'simple' ? 'SIMPLE MODE · JUST PRESS PLAY' : 'PRO MODE · ALL SETTINGS SHOWN');
+});
 $('#smartApply').addEventListener('click', applySmart);
 $('#smartLater').addEventListener('click', () => { $('#smartScreen').hidden = true; $('#smartLater').textContent = 'NOT NOW'; if (!cfg.smartDone) { cfg.smartDone = -1; save(); } });
 
@@ -965,7 +979,7 @@ $('#btnPlay').addEventListener('click', async () => {
       lastErr = (r && r.msg) || 'could not start';
       log(`Could not start ${t}: ${lastErr}`, 'warn');
     }
-    if (!started) { toast('COULD NOT START THE GAME · ' + lastErr.toUpperCase(), true); log('Could not start the game. SYSTEM > COPY FOR DISCORD and send it to get help.', 'err'); return; }
+    if (!started) { toast('COULD NOT START THE GAME · ' + lastErr.toUpperCase(), true); log('Could not start the game. HOME > NEED HELP? and send it to get help.', 'err'); return; }
     log('Starting ' + started, 'ok');
     setBusy(false, 'Launching');
     toast('LAUNCHING ' + (cfg.edition || 'ROS') + ' · GLHF');
@@ -976,7 +990,7 @@ $('#btnPlay').addEventListener('click', async () => {
       const r = await window.api.running([cfg.gameExe, cfg.launcherExe]);
       if (r[cfg.gameExe] || r[cfg.launcherExe]) { window.api.log && window.api.log('INFO', 'launch ok: ' + started); return; }
     }
-    log(`${started} did not open. If Windows asked for permission, allow it. Otherwise check SETTINGS > Game (the path may be wrong), or SYSTEM > COPY FOR DISCORD and send it.`, 'err');
+    log(`${started} did not open. If Windows asked for permission, allow it. Otherwise check SETTINGS > Game (the path may be wrong), or HOME > NEED HELP? and send it.`, 'err');
     toast('THE LAUNCHER DID NOT OPEN · SEE LOG', true);
     window.api.log && window.api.log('WARN', 'launch did not open: ' + started);
   } finally { playing = false; }
@@ -1092,6 +1106,9 @@ $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e
 /* ---------- start ---------- */
 (async function init() {
   cfg = await window.api.getConfig();
+  // everyone starts in Simple mode once (just PLAY); PRO MODE in the top bar shows everything again
+  if (!cfg.uiMode) cfg.uiMode = 'simple';
+  applyMode();
   cfg.toggles = cfg.toggles || { ...PRESETS.max };
   if (cfg.toggles.pcores === undefined) cfg.toggles.pcores = true;
   if (cfg.toggles.wifi === undefined) cfg.toggles.wifi = true;
