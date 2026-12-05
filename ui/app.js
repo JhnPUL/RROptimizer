@@ -830,7 +830,13 @@ function renderOverlayOpts() {
   $('#optOverlay').checked = !!cfg.overlayOn;
   $('#optOverlayGame').checked = !cfg.overlayAlways;
   $('#optOverlayCorner').value = cfg.overlayCorner || 'bl';
+  $('#optOverlaySize').value = cfg.overlaySize || 's';
+  $('#optOverlayStats').checked = cfg.overlayStats !== false;
+  $('#optOverlayClock').checked = !!cfg.overlayClock;
 }
+$('#optOverlaySize').addEventListener('change', (e) => { cfg.overlaySize = e.target.value; saveOverlay(); });
+$('#optOverlayStats').addEventListener('change', (e) => { cfg.overlayStats = e.target.checked; saveOverlay(); });
+$('#optOverlayClock').addEventListener('change', (e) => { cfg.overlayClock = e.target.checked; saveOverlay(); });
 $('#optOverlay').addEventListener('change', (e) => { cfg.overlayOn = e.target.checked; saveOverlay(); toast(cfg.overlayOn ? (cfg.overlayAlways ? 'OVERLAY ON' : 'OVERLAY ON · SHOWS WHEN ROS RUNS') : 'OVERLAY OFF'); });
 $('#optOverlayGame').addEventListener('change', (e) => { cfg.overlayAlways = !e.target.checked; saveOverlay(); });
 $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e.target.value; saveOverlay(); });

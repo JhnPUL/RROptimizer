@@ -1,4 +1,4 @@
 ROS Optimizer releases - SHA-256 fingerprints
 
-2f8bfbbb00103b0e599e6ad09a6e5d00bb679e0314ca40cf8b99868f3d6a2d9e  ROS-Optimizer-2.2.0.zip
-4329292b73387096d8fd7cd4c60002c9075e939a4a63970ec16d72080c8e6835  ROS Optimizer 2.2.0 Setup.exe (inside the zip)
+5951419557360c188047bc87cd5b327471adfcef1a59e20e7a6c50bfdf6efbb6  ROS-Optimizer-2.2.1.zip
+fd90f350067b4e7b1ed71120bfd73873348853cabb0b5411930698f3d6049269  ROS Optimizer 2.2.1 Setup.exe (inside the zip)

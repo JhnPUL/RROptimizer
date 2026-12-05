@@ -2,7 +2,7 @@
 
 A launcher-style PC optimizer made only for **Rules of Survival** - ROS Reborn, ROS Origin, ROS Apex and the Steam version.
 
-**[Download v2.2.0](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.2.0.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
+**[Download v2.2.1](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.2.1.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
 Windows may say "Windows protected your PC" because the app is not code-signed yet: click **More info > Run anyway**. You can check the file first, see [Is it safe?](#is-it-safe).
 
 ![ROS Optimizer demo](docs/demo.gif)
@@ -17,7 +17,7 @@ Windows may say "Windows protected your PC" because the app is not code-signed y
 | **Clean** | Frees space safely (temp files, shader caches, crash dumps, old logs) and shows what else is filling your drive. |
 | **Reports** | Your last matches (placement, kills, ping, jitter, spikes), before/after comparison of changes, suggestions, and a crash guard that explains crashes. |
 | **Share** | Save your sensitivities, controls, graphics and launcher settings as a `.rosprofile` for your clan. |
-| **Overlay** | Small click-through box on top of the game: ping, jitter, loss, CPU, GPU, RAM, time. `Ctrl+Shift+H`. |
+| **Overlay** | Small click-through box on top of the game: ping, jitter, loss, CPU, GPU, RAM (time optional), in Small, Medium or Large. `Ctrl+Shift+H`. |
 | **Auto mode** | Waits in the tray, boosts when ROS starts and relaxes when it closes. `Ctrl+Shift+O` shows the app anytime. |
 | **Self-check** | Tests every part on your PC and exports a report you can send when something goes wrong. Clanmates: see [docs/TESTING.md](docs/TESTING.md). |
 
@@ -33,7 +33,7 @@ Windows may say "Windows protected your PC" because the app is not code-signed y
 
 - **It never touches the game program or its memory.** It changes Windows settings, the game's own settings files and the ROS Reborn launcher's settings file - things you could change yourself. The overlay is a separate window drawn on top of the screen.
 - **Everything is undoable**: Settings > Undo all tweaks, or uninstall it (Windows Settings > Apps), which undoes the tweaks first. Settings files are backed up before they are changed.
-- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.2.0.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
+- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.2.1.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
 
 ## How it works
 

@@ -307,34 +307,84 @@ func level(v, good, bad float64) uintptr {
 	return rgb(255, 70, 70)
 }
 
+// overlay look, from settings: size s/m/l, PC stats and clock on or off
+type ovStyle struct {
+	size         string
+	stats, clock bool
+}
+
+func ovStyleNow() ovStyle {
+	c := readConfig()
+	st := ovStyle{size: cfgStr(c, "overlaySize"), stats: true, clock: false}
+	if st.size == "" {
+		st.size = "s"
+	}
+	if v, ok := c["overlayStats"].(bool); ok {
+		st.stats = v
+	}
+	if v, ok := c["overlayClock"].(bool); ok {
+		st.clock = v
+	}
+	return st
+}
+
+var ovCur ovStyle
+
 func buildSegments() []ovSeg {
-	label := rgb(140, 146, 162)
+	st := ovStyleNow()
+	ovCur = st
+	label := rgb(130, 136, 152)
 	white := rgb(235, 238, 245)
-	sep := ovSeg{"   ", label}
+	small := st.size == "s"
+	gap := ovSeg{"  ", label}
+	bar := ovSeg{"  |  ", rgb(80, 86, 100)}
 	var s []ovSeg
-	s = append(s, ovSeg{"ROS ", rgb(255, 210, 31)})
+	if !small {
+		s = append(s, ovSeg{"ROS  ", rgb(255, 210, 31)})
+	}
 	if now, jit, loss, ok := ovPing.stats(); ok {
 		if now < 0 {
-			s = append(s, ovSeg{"PING ", label}, ovSeg{"LOST", rgb(255, 70, 70)})
+			s = append(s, ovSeg{"LOST", rgb(255, 70, 70)})
+		} else if small {
+			s = append(s, ovSeg{fmt.Sprintf("%dms", int(now+0.5)), level(now, 70, 110)})
 		} else {
 			s = append(s, ovSeg{"PING ", label}, ovSeg{fmt.Sprintf("%d", int(now+0.5)), level(now, 70, 110)})
 		}
-		s = append(s, sep, ovSeg{"JIT ", label}, ovSeg{fmt.Sprintf("%d", int(jit+0.5)), level(jit, 5, 15)})
-		s = append(s, sep, ovSeg{"LOSS ", label}, ovSeg{fmt.Sprintf("%d%%", int(loss+0.5)), level(loss, 0, 3)})
+		if small {
+			s = append(s, gap, ovSeg{"±", label}, ovSeg{fmt.Sprintf("%d", int(jit+0.5)), level(jit, 5, 15)})
+		} else {
+			s = append(s, gap, ovSeg{"JIT ", label}, ovSeg{fmt.Sprintf("%d", int(jit+0.5)), level(jit, 5, 15)})
+		}
+		if loss > 0 || !small {
+			s = append(s, gap, ovSeg{"LOSS ", label}, ovSeg{fmt.Sprintf("%d%%", int(loss+0.5)), level(loss, 0, 3)})
+		}
 	} else {
-		s = append(s, ovSeg{"PING ", label}, ovSeg{"--", white})
+		s = append(s, ovSeg{"--ms", white})
 	}
-	s = append(s, ovSeg{"   |   ", label})
-	if c := cpuPercent(); c >= 0 {
-		s = append(s, ovSeg{"CPU ", label}, ovSeg{fmt.Sprintf("%d%%", int(c+0.5)), level(c, 70, 90)}, sep)
+	if st.stats {
+		s = append(s, bar)
+		first := true
+		add := func(name string, v float64, good, bad float64, colorize bool) {
+			if v < 0 {
+				return
+			}
+			if !first {
+				s = append(s, gap)
+			}
+			first = false
+			col := white
+			if colorize {
+				col = level(v, good, bad)
+			}
+			s = append(s, ovSeg{name + " ", label}, ovSeg{fmt.Sprintf("%d%%", int(v+0.5)), col})
+		}
+		add("CPU", cpuPercent(), 70, 90, true)
+		add("GPU", gpuPercent(), 0, 0, false)
+		add("RAM", ramPercent(), 75, 90, true)
 	}
-	if g := gpuPercent(); g >= 0 {
-		s = append(s, ovSeg{"GPU ", label}, ovSeg{fmt.Sprintf("%d%%", int(g+0.5)), white}, sep)
+	if st.clock {
+		s = append(s, bar, ovSeg{time.Now().Format("3:04"), white})
 	}
-	if m := ramPercent(); m >= 0 {
-		s = append(s, ovSeg{"RAM ", label}, ovSeg{fmt.Sprintf("%d%%", int(m+0.5)), level(m, 75, 90)}, sep)
-	}
-	s = append(s, ovSeg{time.Now().Format("3:04 PM"), white})
 	return s
 }
 
@@ -347,7 +397,10 @@ func ovScale() float64 {
 	return 1
 }
 
-var ovFont uintptr
+var (
+	ovFont     uintptr
+	ovFontSize string
+)
 
 func ovPaint(h uintptr) {
 	var ps paintStruct
@@ -359,8 +412,16 @@ func ovPaint(h uintptr) {
 	bg, _, _ := pCreateSolidBrush.Call(keyColor)
 	pFillRect.Call(hdc, uintptr(unsafe.Pointer(&rc)), bg)
 	pDeleteObject.Call(bg)
-	if ovFont == 0 {
-		ovFont, _, _ = pCreateFontW.Call(uintptr(int32(-15*sc)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf16("Bahnschrift"))))
+	px := map[string]float64{"s": 12, "m": 14, "l": 17}[ovCur.size]
+	if px == 0 {
+		px = 12
+	}
+	if ovFont == 0 || ovFontSize != ovCur.size {
+		if ovFont != 0 {
+			pDeleteObject.Call(ovFont)
+		}
+		ovFont, _, _ = pCreateFontW.Call(uintptr(int32(-px*sc)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf16("Bahnschrift"))))
+		ovFontSize = ovCur.size
 	}
 	old, _, _ := pSelectObject.Call(hdc, ovFont)
 	defer pSelectObject.Call(hdc, old)
@@ -368,11 +429,11 @@ func ovPaint(h uintptr) {
 	ovMu.Lock()
 	segs := ovSegs
 	ovMu.Unlock()
-	pad := int32(12 * sc)
+	pad := int32(px * 0.7 * sc)
 	x := pad
 	widths := make([]int32, len(segs))
 	var sz struct{ CX, CY int32 }
-	h0 := int32(18 * sc)
+	h0 := int32(px * 1.2 * sc)
 	for i, s := range segs {
 		p, _ := windows.UTF16FromString(s.text)
 		pGetTextExtent.Call(hdc, uintptr(unsafe.Pointer(&p[0])), uintptr(len(p)-1), uintptr(unsafe.Pointer(&sz)))
@@ -386,13 +447,13 @@ func ovPaint(h uintptr) {
 		total += w
 	}
 	total += pad
-	height := h0 + int32(12*sc)
+	height := h0 + int32(px*0.6*sc)
 	// panel
 	brush, _, _ := pCreateSolidBrush.Call(rgb(14, 15, 20))
 	pen, _, _ := pCreatePen.Call(0, uintptr(int32(math.Max(1, sc))), rgb(255, 190, 30))
 	ob, _, _ := pSelectObject.Call(hdc, brush)
 	op, _, _ := pSelectObject.Call(hdc, pen)
-	pRoundRect.Call(hdc, 0, 0, uintptr(total), uintptr(height), uintptr(int32(10*sc)), uintptr(int32(10*sc)))
+	pRoundRect.Call(hdc, 0, 0, uintptr(total), uintptr(height), uintptr(int32(px*0.6*sc)), uintptr(int32(px*0.6*sc)))
 	pSelectObject.Call(hdc, ob)
 	pSelectObject.Call(hdc, op)
 	pDeleteObject.Call(brush)
@@ -404,11 +465,10 @@ func ovPaint(h uintptr) {
 		pTextOutW.Call(hdc, uintptr(x), uintptr(y), uintptr(unsafe.Pointer(&p[0])), uintptr(len(p)-1))
 		x += widths[i]
 	}
-	if total != ovWidth {
-		ovWidth = total
+	if total != ovWidth || height != ovLastH {
+		ovWidth, ovLastH = total, height
 		go ovPost(wmApp+2, 0) // resize to fit the text
 	}
-	ovLastH = height
 }
 
 var ovLastH int32
@@ -430,10 +490,10 @@ func ovPlace() {
 	sc := ovScale()
 	w, h := ovWidth, ovLastH
 	if w == 0 {
-		w = int32(520 * sc)
+		w = int32(300 * sc)
 	}
 	if h == 0 {
-		h = int32(30 * sc)
+		h = int32(22 * sc)
 	}
 	m := int32(12 * sc)
 	x, y := mi.Monitor.L+m, mi.Monitor.T+m
@@ -479,6 +539,16 @@ func ovProc(h, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmApp + 2:
+		ovMu.Lock()
+		vis := ovVisible
+		ovMu.Unlock()
+		if vis && lp == 1 {
+			segs := buildSegments()
+			ovMu.Lock()
+			ovSegs = segs
+			ovMu.Unlock()
+			pInvalidateRect.Call(h, 0, 1)
+		}
 		ovPlace()
 		return 0
 	}

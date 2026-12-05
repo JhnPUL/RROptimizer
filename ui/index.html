@@ -256,8 +256,11 @@
         </div>
         <div class="panel">
           <div class="ph">IN-GAME OVERLAY</div>
-          <label class="check"><input type="checkbox" id="optOverlay"><span></span>Show the overlay (ping, jitter, loss, CPU, GPU, RAM, time)</label>
+          <label class="check"><input type="checkbox" id="optOverlay"><span></span>Show the overlay (ping, jitter and PC stats)</label>
           <label class="check"><input type="checkbox" id="optOverlayGame"><span></span>Only while ROS is running</label>
+          <label class="check"><input type="checkbox" id="optOverlayStats"><span></span>Show CPU / GPU / RAM</label>
+          <label class="check"><input type="checkbox" id="optOverlayClock"><span></span>Show the time</label>
+          <label class="fld">SIZE<div class="pathrow"><select id="optOverlaySize"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div></label>
           <label class="fld">POSITION<div class="pathrow"><select id="optOverlayCorner"><option value="bl">Bottom left</option><option value="br">Bottom right</option><option value="tl">Top left</option><option value="tr">Top right</option><option value="tc">Top center (under the compass)</option></select></div></label>
           <p class="muted small">Press <b>Ctrl + Shift + H</b> anytime to show or hide it. It sits on top of the game and never touches it. Works when ROS runs borderless or windowed, not in exclusive fullscreen. For FPS, turn on the game's own "Display FPS".</p>
         </div>
@@ -270,7 +273,7 @@
           <div class="ph" style="margin-top:22px">RESET</div>
           <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
           <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
-          <p class="muted tiny">ROS Optimizer 2.2 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+          <p class="muted tiny">ROS Optimizer 2.2.1 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
         </div>
       </div>
     </section>

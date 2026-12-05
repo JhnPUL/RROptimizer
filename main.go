@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.2.0"
+const AppVersion = "2.2.1"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -688,7 +688,13 @@ func bind() {
 	})
 	w.Bind("go_quit", func() bool { quitApp(); return true })
 	w.Bind("go_matchReport", matchReport)
-	w.Bind("go_overlayApply", func() bool { overlayApply(gameWasOn); ovPost(wmApp+2, 0); return true })
+	w.Bind("go_overlayApply", func() bool {
+		overlayApply(gameWasOn)
+		if ovHwnd != 0 {
+			pPostMessageW.Call(ovHwnd, wmApp+2, 0, 1) // redraw with the new look
+		}
+		return true
+	})
 	w.Bind("go_log", func(level, msg string) bool { logf(level, "UI: %s", msg); return true })
 	w.Bind("go_logTail", func(n int) string { return logTail(n) })
 	w.Bind("go_saveReport", func(name, text string) interface{} {
