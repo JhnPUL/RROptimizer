@@ -367,3 +367,11 @@ select { flex: 1; min-width: 0; background: var(--panel2); color: var(--text); b
 .mtag { font-size: 10px; letter-spacing: 1px; padding: 1px 6px; margin-left: 8px; border: 1px solid var(--line); color: var(--muted); font-family: var(--head); }
 .mtag.on { color: var(--y); border-color: var(--y); }
 .sbtn.hot { border-color: var(--y); color: var(--y); }
+
+/* DXVK + in-game graphics */
+.xgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.xgrid .row { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
+.gfxrows { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; font-size: 12px; margin: 4px 0 2px; }
+.gfxrows div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.gfxrows b { font-family: var(--head); letter-spacing: 1px; }
+.gfxrows b.lo { color: var(--g); }

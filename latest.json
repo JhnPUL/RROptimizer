@@ -1,7 +1,7 @@
 {
-  "version": "2.4.3",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.4.3.zip",
-  "sha256": "865872d91031abe5d307e6d950c56a3256911cf9624e76351a804fadd56a0aca",
-  "setupSha256": "94e9dda775585b5137988a4f48b5862601baa64f85f89b59442b489e47ac6905",
-  "notes": "PLAY finds the ROS launcher better and asks for it if missing. New: SYSTEM > Copy for Discord to send a problem report."
+  "version": "2.5.0",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.5.0.zip",
+  "sha256": "1d0b0569d5ca8738858eaad8245ecaa4b6c47ee4249e94c83148054f98d4b353",
+  "setupSha256": "dbb83e5570e8074e586e7aff47a1e9f368ad3d6b2cc86e0f79029d273a108b22",
+  "notes": "More FPS: CPU full power while ROS runs, DXVK tuning with a live in-game FPS counter, Max FPS in-game graphics preset, Memory integrity check."
 }

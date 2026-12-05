@@ -149,7 +149,26 @@ func perfTick(c map[string]interface{}, gameOn bool) {
 	if !gameOn {
 		memTaskMissing = false // try again next match (setup may have been done)
 	}
+	// CPU full power: only while ROS runs. On start-up also undo anything left from a crash.
+	wantCPU := gameOn && tog("cpumax")
+	if !cpuChecked || wantCPU != cpuOn {
+		cpuChecked = true
+		if wantCPU {
+			if r, ok := runEngine("cpumax", nil).(map[string]interface{}); ok && r["ok"] == true {
+				cpuOn = true
+				jsLog("CPU full power on while ROS runs (no core parking, aggressive turbo).", "ok")
+			}
+		} else {
+			runEngine("cpurelax", nil)
+			if cpuOn {
+				jsLog("CPU back to normal power.", "ok")
+			}
+			cpuOn = false
+		}
+	}
 }
+
+var cpuOn, cpuChecked bool
 
 // ---------------- live FPS from the game's own log ----------------
 var (

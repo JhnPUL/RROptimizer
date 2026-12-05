@@ -18,6 +18,7 @@ const TOGGLES = [
   { id: 'power', title: 'MAX POWER PLAN', desc: 'High / Ultimate performance so the CPU never slows down.', rec: true },
   { id: 'gamebar', title: 'KILL RECORDING', desc: 'Turns off Game Bar background capture that causes stutter.', rec: true },
   { id: 'pcores', title: 'FAST CORES ONLY', desc: 'Keeps ROS on the fast P-cores of your CPU. ROS leans on one core, so this targets your real bottleneck.', rec: true },
+  { id: 'cpumax', title: 'CPU FULL POWER', desc: 'While ROS runs: CPU never slows down, no sleeping cores, aggressive turbo. ROS leans on one CPU core, so this is the biggest FPS help. Laptop runs warmer while you play; back to normal when ROS closes.', rec: true },
   { id: 'timer', title: 'TIMER BOOST', desc: 'Windows timer at 0.5 ms while ROS runs, so frames come out more evenly. Back to normal when ROS closes. Needs a one-time admin OK.', rec: true },
   { id: 'memclean', title: 'RAM CLEANER', desc: 'If free RAM gets low mid-match, empties the Windows standby cache to stop hitches. Only drops cached files, never your data. Needs a one-time admin OK.', rec: true },
   { id: 'gamemode', title: 'GAME MODE', desc: 'Windows puts the game first and pauses background work.', rec: true },
@@ -27,8 +28,8 @@ const TOGGLES = [
   { id: 'temp', title: 'CLEAN TEMP FILES', desc: 'Deletes leftover temporary files. Files in use are skipped.' }
 ];
 const PRESETS = {
-  max: { gpu: true, power: true, gamebar: true, pcores: true, timer: true, memclean: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
-  safe: { gpu: true, power: false, gamebar: false, pcores: false, timer: true, memclean: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
+  max: { gpu: true, power: true, gamebar: true, pcores: true, cpumax: true, timer: true, memclean: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
+  safe: { gpu: true, power: false, gamebar: false, pcores: false, cpumax: false, timer: true, memclean: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
 };
 
 /* ---------- helpers ---------- */
@@ -363,13 +364,76 @@ async function loadLauncher() {
   if (!sys) await loadSys();
   lpend = { ...recommendLauncher(lprof) };
   renderLauncher();
+  loadDxvk(); loadGfx();
 }
+
+/* ---------- DXVK tuning ---------- */
+let dx = null;
+function capNum() {
+  const v = lcur && lcur.found ? lcur.fpsCap : 'monitor';
+  if (v === 'monitor') return sys ? Math.max(60, ...sys.Gpus.map((g) => g.Refresh || 0)) : 144;
+  return /^\d+$/.test(String(v)) ? +v : 0;
+}
+async function loadDxvk() {
+  if (!cfg.gameExe) { $('#dxInfo').textContent = 'Game not found.'; return; }
+  dx = await window.api.engine('dxvkget', { gameExe: cfg.gameExe });
+  const st = $('#dxState'), info = $('#dxInfo');
+  if (!dx || !dx.found) { st.textContent = '—'; info.textContent = 'Game folder not found.'; return; }
+  const boost = lcur && lcur.found ? !!lcur.gpuBoost : dx.dll;
+  $('#dxHud').checked = dx.ours ? !!dx.hud : !!cfg.dxHud;
+  if (dx.ours) { st.textContent = 'TUNED'; st.className = 'fovstate on'; }
+  else { st.textContent = dx.exists ? 'NOT TUNED' : 'DEFAULT'; st.className = 'fovstate'; }
+  info.innerHTML = [
+    boost ? 'GPU Boost (DXVK) is <b>on</b> in the launcher.' : 'GPU Boost (DXVK) is <b>off</b> - this only takes effect when you turn it on in LAUNCHER (needs a dedicated graphics card).',
+    dx.ours ? `Optimizer config active · cap ${dx.cap ? dx.cap + ' FPS' : 'off'}${dx.hud ? ' · FPS counter on' : ''}.` : dx.by ? `Current config made by: ${esc(dx.by)}.` : dx.exists ? 'Current config: the launcher default.' : 'No DXVK config yet.',
+  ].join(' ');
+  $('#dxRestore').style.display = dx.ours || dx.backup ? '' : 'none';
+}
+async function applyDxvk(quiet) {
+  const r = await window.api.engine('dxvkset', { gameExe: cfg.gameExe, cap: capNum(), hud: $('#dxHud').checked });
+  if (r && r.ok) { cfg.dxHud = $('#dxHud').checked; save(); recordChange('DXVK tuned' + (cfg.dxHud ? ' + FPS counter' : '')); log(r.msg, 'ok'); if (!quiet) toast('DXVK TUNED'); }
+  else if (!quiet) { log('DXVK: ' + ((r && r.msg) || 'failed'), 'err'); toast(((r && r.msg) || 'DXVK FAILED').toUpperCase(), true); }
+  loadDxvk();
+}
+$('#dxApply').addEventListener('click', () => applyDxvk(false));
+$('#dxHud').addEventListener('change', () => { if (dx && dx.ours) applyDxvk(true); });
+$('#dxRestore').addEventListener('click', async () => {
+  const r = await window.api.engine('dxvkrestore', { gameExe: cfg.gameExe });
+  if (r && r.ok) { recordChange('DXVK config restored'); log(r.msg, 'ok'); toast('DXVK CONFIG RESTORED'); } else toast(((r && r.msg) || 'COULD NOT RESTORE').toUpperCase(), true);
+  loadDxvk();
+});
+
+/* ---------- in-game graphics: Max FPS preset ---------- */
+const GFX = [['GRAPHIC_LEVEL', 'Quality', (v) => ['LOWEST', 'LOW', 'MEDIUM', 'HIGH', 'ULTRA'][v] || v, (v) => v === 0],
+  ['CSM_LEVEL', 'Shadows', (v) => (v ? 'LEVEL ' + v : 'OFF'), (v) => !v], ['IS_MSAA_ON', 'Anti-aliasing', (v) => (v ? 'ON' : 'OFF'), (v) => !v],
+  ['USE_NEXT_GEN_BAKE', 'HD lighting', (v) => (v ? 'ON' : 'OFF'), (v) => !v], ['FRAME_RATE_LEVEL', 'Frame rate', (v) => 'LEVEL ' + v, (v) => v >= 3],
+  ['AOI_8K_LEVEL', 'Player view distance', (v) => 'LEVEL ' + v + ' (kept)', () => false]];
+async function loadGfx() {
+  if (!cfg.gameExe) return;
+  const g = await window.api.engine('gfxget', { gameExe: cfg.gameExe });
+  const box = $('#gfxRows'), st = $('#gfxState');
+  if (!g || !g.found) { box.innerHTML = '<div class="muted">Graphics settings not found - start ROS once.</div>'; st.textContent = '—'; $('#gfxApply').disabled = true; return; }
+  $('#gfxApply').disabled = false;
+  box.innerHTML = GFX.filter(([k]) => g[k] !== undefined).map(([k, n, f, lo]) => `<div><span>${n}</span><b class="${lo(g[k]) ? 'lo' : ''}">${esc(String(f(g[k])))}</b></div>`).join('');
+  st.textContent = g.maxed ? 'MAX FPS' : 'CAN GO FASTER'; st.className = 'fovstate' + (g.maxed ? ' on' : '');
+}
+$('#gfxApply').addEventListener('click', async () => {
+  const r = await window.api.engine('fpspreset', { gameExe: cfg.gameExe });
+  if (r && r.ok) { recordChange('In-game graphics: Max FPS preset'); log(r.msg, 'ok'); toast('MAX FPS PRESET APPLIED'); }
+  else { log('Max FPS preset: ' + ((r && r.msg) || 'failed'), 'err'); toast(((r && r.msg) || 'FAILED').toUpperCase(), true); }
+  loadGfx();
+});
+$('#gfxUndo').addEventListener('click', async () => {
+  const r = await window.api.engine('profilerestore', { gameExe: cfg.gameExe });
+  if (r && r.ok) { recordChange('In-game graphics restored'); log(r.msg, 'ok'); toast('OLD GRAPHICS BACK'); } else toast(((r && r.msg) || 'NOTHING TO UNDO').toUpperCase(), true);
+  loadGfx();
+});
 $$('#page-launcher .preset').forEach((b) => b.addEventListener('click', () => { lprof = b.dataset.lprof; cfg.lprof = lprof; save(); lpend = { ...recommendLauncher(lprof) }; renderLauncher(); }));
 async function applyLauncher(values, quiet) {
   const diffs = lcur && lcur.found ? LROWS.filter((row) => values[row.k] !== undefined && String(curVal(row.k)) !== String(values[row.k])) : [];
   const r = await window.api.engine('launcherset', { values });
   if (r && r.ok && diffs.length) recordChange('Launcher: ' + diffs.map((row) => `${row.name.toLowerCase()} ${row.type === 'cap' ? capLabel(values[row.k]) : values[row.k] ? 'on' : 'off'}`).join(', '));
-  if (r && r.ok) { log(r.msg, 'ok'); if (!quiet) toast(r.msg.toUpperCase()); lcur = await window.api.engine('launcherget'); renderLauncher(); }
+  if (r && r.ok) { log(r.msg, 'ok'); if (!quiet) toast(r.msg.toUpperCase()); lcur = await window.api.engine('launcherget'); renderLauncher(); if (dx && dx.ours && dx.cap !== capNum()) applyDxvk(true); }
   else { log('Launcher: ' + (r && r.msg), 'err'); if (!quiet) toast((r && r.msg) || 'Could not save launcher settings', true); }
   return r && r.ok;
 }
@@ -720,6 +784,7 @@ async function runSelfCheck() {
     add(st.gameFound ? 'ok' : 'fail', 'Game found', st.gameFound ? cfg.gameExe : 'Not found - Settings > Auto-detect or Browse');
     add(st.gameSettings ? (st.gameSettingsWritable ? 'ok' : 'warn') : 'warn', 'Game settings files', st.gameSettings ? (st.gameSettingsWritable ? 'Readable and writable' : 'Read-only - profiles will ask for admin') : 'Not found yet - play once with this ROS version');
     add(st.launcherFile ? 'ok' : 'warn', 'ROS Reborn launcher settings', st.launcherFile ? 'Found' : 'Not found (only needed for ROS Reborn)');
+    if (st.memIntegrity != null) add('ok', 'Memory integrity (Windows security)', st.memIntegrity ? 'On - protects against bad drivers; costs some games 5-10% FPS. The optimizer will not change it. Only turn it off yourself (Windows Security > Device security > Core isolation) if you accept less protection.' : 'Off');
     add(st.freeGB == null ? 'warn' : st.freeGB >= 15 ? 'ok' : st.freeGB >= 8 ? 'warn' : 'fail', 'Disk space (C:)', st.freeGB == null ? 'Unknown' : `${st.freeGB} GB free${st.freeGB < 15 ? ' - use CLEAN' : ''}`);
   }
   const run = await window.api.running([cfg.gameExe]);
@@ -990,6 +1055,7 @@ $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e
   if (cfg.toggles.wifi === undefined) cfg.toggles.wifi = true;
   if (cfg.toggles.downloaders === undefined) cfg.toggles.downloaders = true;
   if (cfg.toggles.timer === undefined) cfg.toggles.timer = true;
+  if (cfg.toggles.cpumax === undefined) cfg.toggles.cpumax = true;
   if (cfg.toggles.memclean === undefined) cfg.toggles.memclean = true;
   if (cfg.minimizeAfter === undefined || cfg.v < 13) cfg.minimizeAfter = false;
   cfg.v = 13;

@@ -39,19 +39,20 @@ function Set-RegValue($path, $name, $value, $type) {
     New-ItemProperty -LiteralPath $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
 }
 function Load-State {
-    $s = @{ Reg = @(); PowerScheme = $null; WifiPower = $null }
+    $s = @{ Reg = @(); PowerScheme = $null; WifiPower = $null; CpuTweaks = @() }
     if (Test-Path $StateFile) {
         try {
             $j = Get-Content $StateFile -Raw | ConvertFrom-Json
             if ($j.Reg) { $s.Reg = @($j.Reg) }
             $s.PowerScheme = $j.PowerScheme
             $s.WifiPower = $j.WifiPower
+            if ($j.CpuTweaks) { $s.CpuTweaks = @($j.CpuTweaks) }
         } catch { }
     }
     return $s
 }
 function Save-State($s) {
-    $o = [ordered]@{ Reg = @($s.Reg); PowerScheme = $s.PowerScheme; WifiPower = $s.WifiPower }
+    $o = [ordered]@{ Reg = @($s.Reg); PowerScheme = $s.PowerScheme; WifiPower = $s.WifiPower; CpuTweaks = @($s.CpuTweaks) }
     [IO.File]::WriteAllText($StateFile, (ConvertTo-Json -InputObject $o -Depth 5), (New-Object Text.UTF8Encoding($false)))
 }
 # Change a registry value, remembering the original the first time we touch it
@@ -757,6 +758,147 @@ function Restore-RosBackup([string]$exe) {
     return @{ ok = $true; msg = 'Your settings from before the last import are back.' }
 }
 
+# ---------------- CPU full power (only while ROS runs) ----------------
+# min processor state 100%, no core parking, aggressive turbo - on the plugged-in (AC) side of the active plan
+$CpuSettings = @(@{ a = 'PROCTHROTTLEMIN'; v = 100 }, @{ a = 'CPMINCORES'; v = 100 }, @{ a = 'PERFBOOSTMODE'; v = 2 })
+function Get-PowerIndex([string]$scheme, [string]$alias) {
+    $o = (powercfg /query $scheme SUB_PROCESSOR $alias 2>$null) | Out-String
+    $m = [regex]::Matches($o, '0x[0-9a-fA-F]{8}')
+    if ($m.Count -ge 2) { return [Convert]::ToInt32($m[$m.Count - 2].Value, 16) }   # last two: AC, DC
+    return $null
+}
+function Set-CpuMax($state) {
+    $cur = Get-ActiveScheme
+    if (-not $cur) { return @() }
+    $done = @()
+    foreach ($c in $CpuSettings) {
+        $known = @($state.CpuTweaks | Where-Object { $_.Scheme -eq $cur.Guid -and $_.Alias -eq $c.a }).Count -gt 0
+        if (-not $known) {
+            $old = Get-PowerIndex $cur.Guid $c.a
+            if ($null -eq $old) { continue }          # setting not on this PC: leave it alone
+            $state.CpuTweaks = @($state.CpuTweaks) + [pscustomobject]@{ Scheme = $cur.Guid; Alias = $c.a; Old = $old }
+        }
+        powercfg /setacvalueindex $cur.Guid SUB_PROCESSOR $c.a $c.v 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $done += $c.a }
+    }
+    powercfg /setactive $cur.Guid 2>&1 | Out-Null
+    return $done
+}
+function Restore-CpuMax($state) {
+    $n = 0
+    $act = Get-ActiveScheme
+    foreach ($t in @($state.CpuTweaks)) {
+        powercfg /setacvalueindex $t.Scheme SUB_PROCESSOR $t.Alias ([int]$t.Old) 2>&1 | Out-Null
+        $n++
+    }
+    if ($n -and $act) { powercfg /setactive $act.Guid 2>&1 | Out-Null }
+    $state.CpuTweaks = @()
+    return $n
+}
+
+# ---------------- DXVK config (ROS Reborn GPU Boost) ----------------
+$DxvkHeader = '# ROS Optimizer DXVK config - custom header line: the ROS Reborn launcher keeps this file at Play.'
+$DxvkOwn = @('d3d9.maxFrameRate', 'd3d9.presentInterval', 'dxvk.numCompilerThreads', 'dxvk.enableGraphicsPipelineLibrary', 'dxvk.hud')
+function Get-DxvkInfo([string]$exe) {
+    $r = @{ found = $false }
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { return $r }
+    $dir = Split-Path $exe -Parent; $conf = Join-Path $dir 'dxvk.conf'
+    $r.found = $true; $r.dir = $dir
+    $r.dll = Test-Path -LiteralPath (Join-Path $dir 'd3d9.dll')
+    $r.exists = Test-Path -LiteralPath $conf
+    $r.ours = $false; $r.hud = $false; $r.cap = $null; $r.by = ''
+    if ($r.exists) {
+        $t = [IO.File]::ReadAllText($conf)
+        $first = ($t -split "`n")[0].Trim()
+        $r.ours = $first -eq $DxvkHeader
+        if (-not $r.ours -and $first.StartsWith('#')) { $r.by = $first.TrimStart('#', ' ') }
+        $r.hud = $t -match '(?m)^\s*dxvk\.hud\s*=\s*\S'
+        if ($t -match '(?m)^\s*d3d9\.maxFrameRate\s*=\s*(\d+)') { $r.cap = [int]$Matches[1] }
+    }
+    $r.backup = Test-Path -LiteralPath "$conf.optimizer-backup"
+    return $r
+}
+function Set-Dxvk([string]$exe, [int]$cap, [bool]$hud) {
+    $dir = Split-Path $exe -Parent; $conf = Join-Path $dir 'dxvk.conf'; $bak = "$conf.optimizer-backup"
+    $keep = @()
+    if (Test-Path -LiteralPath $conf) {
+        $t = [IO.File]::ReadAllText($conf)
+        if (($t -split "`n")[0].Trim() -ne $DxvkHeader -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $conf -Destination $bak }
+        # keep the player's other DXVK options (e.g. frame latency), replace only ours
+        foreach ($l in ($t -split "`r?`n")) {
+            $x = $l.Trim()
+            if (-not $x -or $x.StartsWith('#')) { continue }
+            $k = ($x -split '=')[0].Trim()
+            if ($DxvkOwn -notcontains $k) { $keep += $x }
+        }
+    }
+    $L = @($DxvkHeader, '# Made by ROS Optimizer. Undo (LAUNCHER > DXVK > Restore) puts the old file back.')
+    $L += "d3d9.maxFrameRate = $cap"
+    $L += 'd3d9.presentInterval = 0'
+    $L += 'dxvk.numCompilerThreads = 0'
+    $L += 'dxvk.enableGraphicsPipelineLibrary = Auto'
+    if ($hud) { $L += 'dxvk.hud = fps,frametimes' }
+    $L += $keep
+    [IO.File]::WriteAllText($conf, (($L -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+    return @{ ok = $true; msg = "DXVK tuned: shader building on all cores, VSync off, cap $(if ($cap) { "$cap FPS" } else { 'off' })$(if ($hud) { ', live FPS counter on' }). Active next time ROS starts with GPU Boost." }
+}
+function Restore-Dxvk([string]$exe) {
+    $dir = Split-Path $exe -Parent; $conf = Join-Path $dir 'dxvk.conf'; $bak = "$conf.optimizer-backup"
+    if (Test-Path -LiteralPath $bak) { Copy-Item -LiteralPath $bak -Destination $conf -Force; Remove-Item -LiteralPath $bak -Force; return @{ ok = $true; msg = 'Your old DXVK config is back.' } }
+    if ((Test-Path -LiteralPath $conf) -and (([IO.File]::ReadAllText($conf) -split "`n")[0].Trim() -eq $DxvkHeader)) {
+        Remove-Item -LiteralPath $conf -Force
+        return @{ ok = $true; msg = 'Optimizer DXVK config removed - the launcher makes its own again at Play.' }
+    }
+    return @{ ok = $false; msg = 'Nothing to restore - the optimizer never changed the DXVK config.' }
+}
+
+# ---------------- Max FPS in-game preset ----------------
+# Lowers what costs the most CPU/GPU, keeps AOI (how far players are drawn) and resolution.
+$GraphicsFiles = @('graphics_settings.txt', 'rl_graphics_preferences.json')
+function Get-GameGraphics([string]$exe) {
+    $docs = Get-GameDocs $exe
+    if (-not $docs) { return @{ found = $false } }
+    $g = Read-Json (Join-Path $docs 'graphics_settings.txt')
+    if (-not $g) { return @{ found = $false } }
+    $o = @{ found = $true }; foreach ($p in $g.PSObject.Properties) { $o[$p.Name] = $p.Value }
+    $o.maxed = ($g.GRAPHIC_LEVEL -eq 0 -and $g.CSM_LEVEL -eq 0 -and -not $g.IS_MSAA_ON -and -not $g.USE_NEXT_GEN_BAKE)
+    return $o
+}
+function Set-MaxFpsPreset([string]$exe) {
+    $docs = Get-GameDocs $exe
+    if (-not $docs) { throw 'Game settings folder not found - start ROS once first.' }
+    $bk = Join-Path $DataDir ('backups\' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Path $bk -Force | Out-Null
+    $n = 0
+    foreach ($f in $GraphicsFiles) {
+        $fp = Join-Path $docs $f
+        $j = Read-Json $fp
+        if (-not $j) { continue }
+        Copy-Item -LiteralPath $fp -Destination (Join-Path $bk $f)
+        $j.GRAPHIC_LEVEL = 0          # lowest overall quality
+        $j.CSM_LEVEL = 0              # shadows off
+        $j.IS_MSAA_ON = $false        # no anti-aliasing
+        $j.USE_NEXT_GEN_BAKE = $false # simple lighting
+        if ($null -ne $j.FRAME_RATE_LEVEL -and [int]$j.FRAME_RATE_LEVEL -lt 3) { $j.FRAME_RATE_LEVEL = 3 }  # highest frame rate option
+        Write-Json $fp $j
+        $n++
+    }
+    if (-not $n) { Remove-Item -LiteralPath $bk -Recurse -Force; throw 'Graphics settings file not found - start ROS once first.' }
+    return @{ ok = $true; msg = 'Max FPS preset applied: lowest quality, shadows and anti-aliasing off, highest frame rate. View distance for players (AOI) and resolution were kept. SHARE > Undo last import brings your old graphics back.' }
+}
+
+# ---------------- Memory integrity (read only) ----------------
+function Get-MemoryIntegrity {
+    try {
+        $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
+        return [bool](@($dg.SecurityServicesRunning) -contains 2)
+    } catch {
+        $v = Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled'
+        if ($null -eq $v) { return $null }
+        return [bool]$v
+    }
+}
+
 # ---------------- timer boost + RAM cleaner (one-time admin setup) ----------------
 $MemTask = 'ROS Optimizer RAM Cleaner'
 $PerfMarker = Join-Path $DataDir 'perfsetup.json'
@@ -935,6 +1077,7 @@ switch ($Action) {
         }
         if ($state.PowerScheme) { powercfg /setactive $state.PowerScheme 2>&1 | Out-Null; $count++ }
         if ($state.WifiPower) { Set-WifiPower $state.WifiPower.ac $state.WifiPower.dc; $count++ }
+        if (@($state.CpuTweaks).Count) { $count += Restore-CpuMax $state }
         Remove-Item $StateFile -Force -ErrorAction SilentlyContinue
         $perfMsg = $null
         if (Test-Path $PerfMarker) {
@@ -996,6 +1139,7 @@ switch ($Action) {
         $state = Load-State
         if ($state.PowerScheme) { powercfg /setactive $state.PowerScheme 2>&1 | Out-Null }
         if ($state.WifiPower) { Set-WifiPower $state.WifiPower.ac $state.WifiPower.dc }
+        if (@($state.CpuTweaks).Count) { [void](Restore-CpuMax $state); Save-State $state }
         Emit @{ ok = $true }
     }
     'launcherset' {
@@ -1012,6 +1156,47 @@ switch ($Action) {
         else { Emit @{ ok = $false; msg = 'No backup - the optimizer never changed the launcher settings.' } }
     }
 
+
+    'cpumax' {
+        $state = Load-State
+        $d = Set-CpuMax $state
+        Save-State $state
+        Emit @{ ok = $true; applied = @($d) }
+    }
+    'cpurelax' {
+        $state = Load-State
+        $n = 0; if (@($state.CpuTweaks).Count) { $n = Restore-CpuMax $state; Save-State $state }
+        Emit @{ ok = $true; restored = $n }
+    }
+    'dxvkget' { Emit (Get-DxvkInfo "$($P.gameExe)") }
+    'dxvkset' {
+        try {
+            if (Game-Running $P.gameExe) { Emit @{ ok = $false; msg = 'Close ROS first - DXVK reads its config when the game starts.' }; break }
+            $dir = Split-Path "$($P.gameExe)" -Parent; $probe = Join-Path $dir 'dxvk.conf'
+            $writable = if (Test-Path -LiteralPath $probe) { Test-Writable $probe } else { try { [IO.File]::WriteAllText("$probe.tmp", ''); Remove-Item "$probe.tmp" -Force; $true } catch { $false } }
+            if (-not $writable) { Emit (Invoke-Elevated 'dxvkset-admin'); break }
+            Emit (Set-Dxvk "$($P.gameExe)" ([int]$P.cap) ([bool]$P.hud))
+        } catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
+    }
+    'dxvkset-admin' { try { Emit (Set-Dxvk "$($P.gameExe)" ([int]$P.cap) ([bool]$P.hud)) } catch { Emit @{ ok = $false; msg = $_.Exception.Message } } }
+    'dxvkrestore' {
+        try {
+            $conf = Join-Path (Split-Path "$($P.gameExe)" -Parent) 'dxvk.conf'
+            if ((Test-Path -LiteralPath $conf) -and -not (Test-Writable $conf)) { Emit (Invoke-Elevated 'dxvkrestore-admin'); break }
+            Emit (Restore-Dxvk "$($P.gameExe)")
+        } catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
+    }
+    'dxvkrestore-admin' { try { Emit (Restore-Dxvk "$($P.gameExe)") } catch { Emit @{ ok = $false; msg = $_.Exception.Message } } }
+    'gfxget' { Emit (Get-GameGraphics "$($P.gameExe)") }
+    'fpspreset' {
+        try {
+            if (Game-Running $P.gameExe) { Emit @{ ok = $false; msg = 'Close ROS first - the game overwrites its settings while running.' }; break }
+            $docs = Get-GameDocs "$($P.gameExe)"
+            if ($docs -and -not (Test-Writable (Join-Path $docs 'graphics_settings.txt'))) { Emit (Invoke-Elevated 'fpspreset-admin'); break }
+            Emit (Set-MaxFpsPreset "$($P.gameExe)")
+        } catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
+    }
+    'fpspreset-admin' { try { Emit (Set-MaxFpsPreset "$($P.gameExe)") } catch { Emit @{ ok = $false; msg = $_.Exception.Message } } }
 
     'cleanscan' { Emit (Get-CleanScan "$($P.gameExe)") }
     'cleanrun'  { Emit (Invoke-Clean @($P.ids) "$($P.gameExe)") }
@@ -1048,6 +1233,7 @@ switch ($Action) {
         $r.dataWritable = $false; try { $t = Join-Path $DataDir 'selftest.tmp'; Set-Content -LiteralPath $t -Value 'ok'; Remove-Item -LiteralPath $t -Force; $r.dataWritable = $true } catch { }
         $r.wmi = $false; try { $null = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; $r.wmi = $true } catch { }
         $r.powercfg = [bool](Get-ActiveScheme)
+        $r.memIntegrity = Get-MemoryIntegrity
         $r.netsh = $false; try { $null = netsh wlan show interfaces 2>$null; $r.netsh = $true } catch { }
         $exe = "$($P.gameExe)"
         $r.gameFound = [bool]($exe -and (Test-Path -LiteralPath $exe))

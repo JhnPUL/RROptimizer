@@ -122,6 +122,21 @@
           <p class="muted tiny">Writes the same settings file the ROS Reborn launcher uses. If the launcher is open, restart it to see the changes.</p>
         </div>
       </div>
+      <div class="xgrid">
+        <div class="panel">
+          <div class="ph">DXVK TUNING · GPU BOOST <span class="fovstate" id="dxState">—</span></div>
+          <p class="muted small" id="dxInfo">Reading…</p>
+          <label class="check"><input type="checkbox" id="dxHud"><span></span>Live FPS counter in the game (top-left, every frame)</label>
+          <div class="row"><button class="optbtn fovapply" id="dxApply">TUNE DXVK</button><button class="link" id="dxRestore">RESTORE OLD CONFIG</button></div>
+          <p class="muted tiny">Builds shaders on all CPU cores (less stutter the first time you see new things), VSync off, and keeps the launcher's FPS cap. Only works when the launcher's GPU Boost is on. May ask for admin once (the game is in Program Files).</p>
+        </div>
+        <div class="panel">
+          <div class="ph">IN-GAME GRAPHICS · MAX FPS <span class="fovstate" id="gfxState">—</span></div>
+          <div class="gfxrows" id="gfxRows"><div class="muted">Reading…</div></div>
+          <div class="row"><button class="optbtn fovapply" id="gfxApply">APPLY MAX FPS PRESET</button><button class="link" id="gfxUndo">UNDO</button></div>
+          <p class="muted tiny">Lowest quality, shadows off, no anti-aliasing, simple lighting, highest frame rate. Keeps <b>AOI</b> (how far away players are drawn) and resolution so you still see enemies. Close ROS first.</p>
+        </div>
+      </div>
     </section>
 
 
@@ -278,7 +293,7 @@
           <div class="ph" style="margin-top:22px">RESET</div>
           <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
           <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
-          <p class="muted tiny">ROS Optimizer 2.4.3 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+          <p class="muted tiny">ROS Optimizer 2.5.0 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
         </div>
       </div>
     </section>
