@@ -137,6 +137,18 @@
           <div class="row"><button class="optbtn fovapply" id="gfxApply">APPLY MAX FPS PRESET</button><button class="link" id="gfxUndo">UNDO</button></div>
           <p class="muted tiny">Lowest quality, shadows off, no anti-aliasing, simple lighting, highest frame rate. Keeps <b>AOI</b> (how far away players are drawn) and resolution so you still see enemies. Close ROS first.</p>
         </div>
+        <div class="panel">
+          <div class="ph">SMOOTH FPS CAP <span class="fovstate" id="capState">—</span></div>
+          <p class="muted small" id="capInfo">Reading your matches…</p>
+          <div class="row"><button class="optbtn fovapply" id="capApply" disabled>USE SMOOTH CAP</button><button class="link" id="capOff">BACK TO NORMAL CAP</button></div>
+          <p class="muted tiny">A steady FPS feels smoother than one that keeps jumping. This caps just under what your PC holds in real matches (from the game's own log).</p>
+        </div>
+        <div class="panel">
+          <div class="ph">NVIDIA PROFILE · ROS ONLY <span class="fovstate" id="nvState">—</span></div>
+          <p class="muted small" id="nvInfo">Checking…</p>
+          <div class="row"><button class="optbtn fovapply" id="nvApply" disabled>SET NVIDIA PROFILE</button><button class="link" id="nvRestore">RESTORE DRIVER DEFAULTS</button></div>
+          <p class="muted tiny">Only for ros64.exe: GPU at full speed (no slowing down mid-match) + threaded optimization. Asks for admin. If the NVIDIA driver doesn't answer within 25 s, it's skipped and nothing changes.</p>
+        </div>
       </div>
     </section>
 
@@ -271,7 +283,7 @@
           <div class="ph" style="margin-top:22px">RESET</div>
           <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
           <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
-          <p class="muted tiny">ROS Optimizer 2.6.1 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+          <p class="muted tiny">ROS Optimizer 2.7.0 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
         </div>
       </div>
     </section>

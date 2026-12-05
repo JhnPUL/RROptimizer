@@ -24,6 +24,7 @@
     getAutoStart: call('go_getAutoStart', 0),
     checkUpdate: call('go_checkUpdate', 0),
     applyUpdate: call('go_applyUpdate', 0),
+    nvidia: call('go_nvidia', 2),
     openUrl: call('go_openUrl', 1),
     appInfo: call('go_appInfo', 0),
     quit: call('go_quit', 0),

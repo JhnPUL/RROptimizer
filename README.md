@@ -2,7 +2,7 @@
 
 A launcher-style PC optimizer made only for **Rules of Survival** - ROS Reborn, ROS Origin, ROS Apex and the Steam version.
 
-**[Download v2.6.1](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.6.1.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
+**[Download v2.7.0](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.0.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
 Windows may say "Windows protected your PC" because the app is not code-signed yet: click **More info > Run anyway**. You can check the file first, see [Is it safe?](#is-it-safe).
 
 ![ROS Optimizer demo](docs/demo.gif)
@@ -22,6 +22,10 @@ Windows may say "Windows protected your PC" because the app is not code-signed y
 | **CPU full power** | While ROS runs: min processor state 100%, no core parking, aggressive turbo (AC side of the active plan). Restored when ROS closes, on Undo, and on next start after a crash. |
 | **DXVK tuning** | Writes `dxvk.conf` next to ros64.exe with the launcher-keep header: shaders on all cores, VSync off, the launcher's FPS cap, optional live FPS/frame-time HUD. Keeps the player's other DXVK options; backup + restore. |
 | **Max FPS preset** | In-game graphics (`graphics_settings.txt` + `rl_graphics_preferences.json`): lowest quality, shadows/MSAA/HD lighting off, highest frame rate. Keeps AOI (player view distance) and resolution. Backed up; Undo restores. |
+| **No power throttling** | Opts ros64.exe out of Windows power throttling / EcoQoS (SetProcessInformation, ProcessPowerThrottling) so it is not slowed or moved to E-cores. Game process only. |
+| **Smooth FPS cap** | Reads the player's own matches (local-perf FPS), caps at the step under ~90% of the median. Exact cap via DXVK when tuned, else the nearest launcher cap. |
+| **NVIDIA profile** | NVAPI DRS: Prefer maximum performance + Threaded optimization for ros64.exe only (existing profile or a new one). Runs in a separate time-limited helper process (`--nvtool`), so a hung driver can't freeze the app. Restore puts the old values back. Only shown when an NVIDIA GPU answers. |
+| **Pause background jobs** | During matches stops Windows Search, Delivery Optimization and BITS if they were running (via an admin task set up once), restarts exactly those after, also after a crash. |
 | **Timer boost** | Windows timer at 0.5 ms while ROS runs for smoother frame pacing; released when ROS closes. |
 | **RAM cleaner** | Mid-match, if free RAM drops under 1 GB, empties the Windows standby cache (like ISLC). Max once per 5 min, cached files only. One-time admin OK sets up a background task; Undo removes it. |
 | **Boost benchmark** | Reports marks each match BOOST ON/OFF and compares FPS, 1% low, stutters, ping and jitter. |
@@ -41,7 +45,7 @@ Windows may say "Windows protected your PC" because the app is not code-signed y
 
 - **It never touches the game program or its memory.** It changes Windows settings, the game's own settings files and the ROS Reborn launcher's settings file - things you could change yourself. The overlay is a separate window drawn on top of the screen.
 - **Everything is undoable**: Settings > Undo all tweaks, or uninstall it (Windows Settings > Apps), which undoes the tweaks first. Settings files are backed up before they are changed.
-- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.6.1.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
+- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.7.0.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
 
 ## How it works
 
@@ -89,6 +93,7 @@ build.bat
 | `report.go` | Match reports, crash guard, DXVK history |
 | `overlay.go` | In-game overlay window |
 | `install.go` | Self-installer, uninstaller |
+| `nvprofile.go` | NVIDIA driver profile helper (NVAPI DRS, separate process with time limit) |
 | `perf.go` | Timer boost, RAM cleaner trigger, live FPS, boost history |
 | `update.go` | In-app updater: download, SHA-256 check, swap the exe, restart |
 | `log.go` | Error log: `%LOCALAPPDATA%\ROS-Optimizer\logs\rosopt.log` |

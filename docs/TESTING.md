@@ -2,7 +2,7 @@
 
 Takes about 10 minutes. Best on a PC that is different from yours (weaker laptop, built-in graphics only, desktop, on Wi-Fi or cable).
 
-1. **Install**: download the [latest zip](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.6.1.zip), unzip, run the Setup, choose **Yes**. If Windows warns: More info > Run anyway.
+1. **Install**: download the [latest zip](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.0.zip), unzip, run the Setup, choose **Yes**. If Windows warns: More info > Run anyway.
 2. **Self-check**: open the **SYSTEM** tab > **RUN SELF-CHECK**. Note anything orange or red.
 3. **Boost**: press **OPTIMIZE**. Check the LOG (top right) for red lines.
 4. **Launcher** tab (ROS Reborn only): check the device tier (High-end / Mid-range / Low-end) looks right for that PC.

@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -149,6 +150,13 @@ func perfTick(c map[string]interface{}, gameOn bool) {
 	if !gameOn {
 		memTaskMissing = false // try again next match (setup may have been done)
 	}
+	if gameOn && tog("nothrottle") {
+		noThrottle(cfgStr(c, "gameExe"))
+	}
+	if !gameOn && len(throttledOff) > 0 {
+		throttledOff = map[uint32]bool{}
+	}
+	bgTick(gameOn, tog("pausebg"))
 	// CPU full power: only while ROS runs. On start-up also undo anything left from a crash.
 	wantCPU := gameOn && tog("cpumax")
 	if !cpuChecked || wantCPU != cpuOn {
@@ -287,4 +295,99 @@ func boostedAt(h []boostEv, t float64) string {
 		}
 	}
 	return st
+}
+
+// ---------------- no power throttling for ROS ----------------
+// Windows 11 can mark a program "efficiency" (EcoQoS) and run it slower / on E-cores.
+// This opts ros64.exe out, for that game process only - it ends when the game closes.
+var (
+	pSetProcessInformation = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetProcessInformation")
+	throttledOff           = map[uint32]bool{}
+)
+
+func pidsOf(exeName string) []uint32 {
+	var out []uint32
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(snap)
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		if strings.EqualFold(windows.UTF16ToString(pe.ExeFile[:]), exeName) {
+			out = append(out, pe.ProcessID)
+		}
+	}
+	return out
+}
+
+func noThrottle(gameExe string) {
+	if pSetProcessInformation.Find() != nil { // Windows too old: nothing to do
+		return
+	}
+	for _, pid := range pidsOf(filepath.Base(gameExe)) {
+		if throttledOff[pid] {
+			continue
+		}
+		throttledOff[pid] = true
+		h, err := windows.OpenProcess(windows.PROCESS_SET_INFORMATION, false, pid)
+		if err != nil {
+			continue
+		}
+		// PROCESS_POWER_THROTTLING_STATE: version 1, control = execution speed | ignore timer resolution, state 0 = never throttle
+		st := struct{ Version, ControlMask, StateMask uint32 }{1, 0x1 | 0x4, 0}
+		r, _, _ := pSetProcessInformation.Call(uintptr(h), 4 /* ProcessPowerThrottling */, uintptr(unsafe.Pointer(&st)), unsafe.Sizeof(st))
+		if r == 0 { // older Windows 10 doesn't know the timer flag: try execution speed only
+			st.ControlMask = 0x1
+			r, _, _ = pSetProcessInformation.Call(uintptr(h), 4, uintptr(unsafe.Pointer(&st)), unsafe.Sizeof(st))
+		}
+		windows.CloseHandle(h)
+		if r != 0 {
+			logf("INFO", "power throttling off for %s (pid %d)", filepath.Base(gameExe), pid)
+			jsLog("Power throttling off for ROS: Windows won't slow the game down or push it to slow cores.", "ok")
+		}
+	}
+}
+
+// ---------------- pause background jobs during matches ----------------
+const (
+	bgPauseTask  = "ROS Optimizer Pause Background"
+	bgResumeTask = "ROS Optimizer Resume Background"
+)
+
+var bgPaused, bgChecked, bgMissing bool
+
+func bgMarker() string {
+	pd := os.Getenv("ProgramData")
+	if pd == "" {
+		pd = `C:\ProgramData`
+	}
+	return filepath.Join(pd, "ROS-Optimizer", "paused-services.txt")
+}
+
+func bgTick(gameOn, want bool) {
+	switch {
+	case gameOn && want && !bgPaused && !bgMissing:
+		if err := hiddenCmd("schtasks.exe", "/run", "/tn", bgPauseTask).Run(); err != nil {
+			bgMissing = true
+			jsLog("Background pause is not set up yet: press BOOST once and allow the admin prompt.", "warn")
+			return
+		}
+		bgPaused = true
+		jsLog("Paused Windows Search indexing and update downloads until the match ends.", "ok")
+	case (!gameOn || !want) && (bgPaused || !bgChecked):
+		_, err := os.Stat(bgMarker())
+		if bgPaused || err == nil { // also after a crash: something is still paused
+			_ = hiddenCmd("schtasks.exe", "/run", "/tn", bgResumeTask).Run()
+			if bgPaused {
+				jsLog("Background jobs resumed.", "ok")
+			}
+		}
+		bgPaused = false
+	}
+	bgChecked = true
+	if !gameOn {
+		bgMissing = false
+	}
 }

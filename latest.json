@@ -1,7 +1,7 @@
 {
-  "version": "2.6.1",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.6.1.zip",
-  "sha256": "f8d1139054a2911fa604df1475ea540126d61266f14be6039fd480b1f5b8878f",
-  "setupSha256": "520e30722854514a18e0551212a2fb6b8212186bcb8adce1b555ad08c5b44b7b",
-  "notes": "Simple mode: just Smart Setup, Need help and PLAY. PRO MODE in the top bar shows all settings."
+  "version": "2.7.0",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.0.zip",
+  "sha256": "5563370a0d4b92b668347b16db0135dcb3a3f5159e0b9ce23cb8af3859bf8dda",
+  "setupSha256": "293148f5a88e0dae02b8eb824ebc45b082db695324afecb3e2135bb512034d13",
+  "notes": "Smoother FPS: no power throttling for ROS, smooth FPS cap from your own matches, NVIDIA profile for ROS, background jobs paused during matches. Smart Setup asks for admin only once."
 }

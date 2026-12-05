@@ -30,7 +30,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.6.1"
+const AppVersion = "2.7.0"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -378,7 +378,7 @@ func boostNow(reason string) {
 		"gameExe": cfgStr(c, "gameExe"), "gpu": b("gpu"), "power": b("power"), "gamebar": b("gamebar"),
 		"gamemode": b("gamemode"), "fso": b("fso"), "temp": false, "pcores": b("pcores"),
 		"wifi": b("wifi"), "downloaders": b("downloaders"), "close": closeList,
-		"timer": b("timer"), "memclean": b("memclean"), "allowAdmin": false,
+		"timer": b("timer"), "memclean": b("memclean"), "pausebg": b("pausebg"), "allowAdmin": false,
 	})
 	if m, ok := r.(map[string]interface{}); ok && m["ok"] == true {
 		recordBoost(true)
@@ -547,6 +547,12 @@ func fileDialog(save bool, name string) interface{} {
 func main() {
 	runtime.LockOSThread()
 	args := strings.Join(os.Args[1:], " ")
+
+	// NVIDIA helper process: does its job and exits (no window, no single-instance check)
+	if len(os.Args) == 6 && os.Args[1] == "--nvtool" {
+		nvToolMain(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
+		return
+	}
 
 	if strings.Contains(args, "--uninstall") {
 		uninstall()
@@ -789,6 +795,12 @@ func bind() {
 	w.Bind("go_getAutoStart", getAutoStart)
 	w.Bind("go_checkUpdate", checkUpdate)
 	w.Bind("go_applyUpdate", applyUpdate)
+	w.Bind("go_nvidia", func(mode, gameExe string) map[string]interface{} {
+		if mode != "status" && mode != "apply" && mode != "restore" {
+			return map[string]interface{}{"ok": false}
+		}
+		return runNvTool(mode, gameExe)
+	})
 	w.Bind("go_openUrl", func(u string) bool {
 		if strings.HasPrefix(u, "https://") {
 			_ = shellOpen(u, "", "")

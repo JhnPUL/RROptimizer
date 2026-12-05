@@ -19,6 +19,8 @@ const TOGGLES = [
   { id: 'gamebar', title: 'KILL RECORDING', desc: 'Turns off Game Bar background capture that causes stutter.', rec: true },
   { id: 'pcores', title: 'FAST CORES ONLY', desc: 'Keeps ROS on the fast P-cores of your CPU. ROS leans on one core, so this targets your real bottleneck.', rec: true },
   { id: 'cpumax', title: 'CPU FULL POWER', desc: 'While ROS runs: CPU never slows down, no sleeping cores, aggressive turbo. ROS leans on one CPU core, so this is the biggest FPS help. Laptop runs warmer while you play; back to normal when ROS closes.', rec: true },
+  { id: 'nothrottle', title: 'NO POWER THROTTLING', desc: 'Windows 11 can quietly slow a game down or push it to slow cores to save power. This tells Windows: never for ROS. Only the game process, ends when it closes.', rec: true },
+  { id: 'pausebg', title: 'PAUSE BACKGROUND JOBS', desc: 'Windows Search indexing and update downloads wait until the match ends - no sudden stutters or ping spikes. Resumes right after. Needs a one-time admin OK.', rec: true },
   { id: 'timer', title: 'TIMER BOOST', desc: 'Windows timer at 0.5 ms while ROS runs, so frames come out more evenly. Back to normal when ROS closes. Needs a one-time admin OK.', rec: true },
   { id: 'memclean', title: 'RAM CLEANER', desc: 'If free RAM gets low mid-match, empties the Windows standby cache to stop hitches. Only drops cached files, never your data. Needs a one-time admin OK.', rec: true },
   { id: 'gamemode', title: 'GAME MODE', desc: 'Windows puts the game first and pauses background work.', rec: true },
@@ -28,8 +30,8 @@ const TOGGLES = [
   { id: 'temp', title: 'CLEAN TEMP FILES', desc: 'Deletes leftover temporary files. Files in use are skipped.' }
 ];
 const PRESETS = {
-  max: { gpu: true, power: true, gamebar: true, pcores: true, cpumax: true, timer: true, memclean: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
-  safe: { gpu: true, power: false, gamebar: false, pcores: false, cpumax: false, timer: true, memclean: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
+  max: { gpu: true, power: true, gamebar: true, pcores: true, cpumax: true, nothrottle: true, pausebg: true, timer: true, memclean: true, gamemode: true, wifi: true, downloaders: true, fso: true, temp: false },
+  safe: { gpu: true, power: false, gamebar: false, pcores: false, cpumax: false, nothrottle: true, pausebg: false, timer: true, memclean: false, gamemode: true, wifi: true, downloaders: false, fso: false, temp: false }
 };
 
 /* ---------- helpers ---------- */
@@ -364,12 +366,13 @@ async function loadLauncher() {
   if (!sys) await loadSys();
   lpend = { ...recommendLauncher(lprof) };
   renderLauncher();
-  loadDxvk(); loadGfx();
+  loadDxvk(); loadGfx(); loadSmooth(); loadNv();
 }
 
 /* ---------- DXVK tuning ---------- */
 let dx = null;
 function capNum() {
+  if (cfg.smoothCap > 0) return cfg.smoothCap;
   const v = lcur && lcur.found ? lcur.fpsCap : 'monitor';
   if (v === 'monitor') return sys ? Math.max(60, ...sys.Gpus.map((g) => g.Refresh || 0)) : 144;
   return /^\d+$/.test(String(v)) ? +v : 0;
@@ -402,6 +405,87 @@ $('#dxRestore').addEventListener('click', async () => {
   if (r && r.ok) { recordChange('DXVK config restored'); log(r.msg, 'ok'); toast('DXVK CONFIG RESTORED'); } else toast(((r && r.msg) || 'COULD NOT RESTORE').toUpperCase(), true);
   loadDxvk();
 });
+
+
+/* ---------- Smooth FPS cap (from the player's own matches) ---------- */
+const CAP_STEPS = [30, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240];
+const LAUNCHER_CAPS = [60, 90, 120, 144, 240, 360];
+let smooth = null;
+async function smoothCalc() {
+  if (!cfg.gameExe || !window.api.matchReport) return null;
+  const m = await window.api.matchReport(cfg.gameExe);
+  const perf = asList(m && m.matches).filter((x) => x.hasPerf && x.fps > 0).slice(0, 8);
+  if (perf.length < 2) return { enough: false, n: perf.length };
+  const fps = perf.map((x) => x.fps).sort((a, b) => a - b), med = fps[Math.floor(fps.length / 2)];
+  const lows = perf.map((x) => x.low1 || 0).filter((x) => x > 0).sort((a, b) => a - b), lowMed = lows.length ? lows[Math.floor(lows.length / 2)] : 0;
+  const hz = sys ? Math.max(60, ...sys.Gpus.map((g) => g.Refresh || 0)) : 240;
+  const want = Math.min(med * 0.9, hz);
+  const cap = CAP_STEPS.filter((c) => c <= want).pop() || 30;
+  return { enough: true, n: perf.length, med: Math.round(med), low: Math.round(lowMed), cap };
+}
+async function loadSmooth() {
+  smooth = await smoothCalc();
+  const st = $('#capState'), info = $('#capInfo');
+  if (!smooth || !smooth.enough) {
+    info.textContent = `Play ${2 - ((smooth && smooth.n) || 0)} more match${(smooth && smooth.n) === 1 ? '' : 'es'} so the optimizer can see what your PC really holds.`;
+    st.textContent = 'NEEDS MATCHES'; st.className = 'fovstate'; $('#capApply').disabled = true; return;
+  }
+  $('#capApply').disabled = false;
+  info.innerHTML = `In your last ${smooth.n} matches ROS ran at about <b>${smooth.med} FPS</b>${smooth.low ? ` (worst moments ${smooth.low})` : ''}. A steady <b>${smooth.cap}</b> will feel smoother than jumping around.`;
+  st.textContent = cfg.smoothCap ? `ON · ${cfg.smoothCap}` : 'OFF'; st.className = 'fovstate' + (cfg.smoothCap ? ' on' : '');
+}
+async function applySmooth(quiet) {
+  if (!smooth || !smooth.enough) return false;
+  const cap = smooth.cap, tuned = dx && dx.ours;
+  // with our DXVK config the exact cap goes into DXVK and the launcher cap stays out of the way;
+  // without it, the closest launcher cap that is not above the target
+  const lc = tuned ? LAUNCHER_CAPS.find((c) => c >= cap) || 'unlimited' : LAUNCHER_CAPS.filter((c) => c <= cap).pop() || 60;
+  if (lcur && lcur.found) await applyLauncher({ fpsCap: lc }, true);
+  cfg.smoothCap = tuned ? cap : lc; save();
+  if (tuned) await applyDxvk(true);
+  recordChange(`Smooth FPS cap ${cfg.smoothCap}`);
+  log(`Smooth FPS cap: ${cfg.smoothCap} (your PC holds about ${smooth.med}).`, 'ok');
+  if (!quiet) toast(`SMOOTH CAP ${cfg.smoothCap} FPS`);
+  loadSmooth(); return true;
+}
+$('#capApply').addEventListener('click', () => applySmooth(false));
+$('#capOff').addEventListener('click', async () => {
+  cfg.smoothCap = 0; save();
+  const v = recommendLauncher(cfg.lprof || 'best');
+  if (lcur && lcur.found) await applyLauncher({ fpsCap: v.fpsCap }, true);
+  if (dx && dx.ours) await applyDxvk(true);
+  toast('NORMAL FPS CAP'); loadSmooth();
+});
+
+/* ---------- NVIDIA profile (helper process, time-limited) ---------- */
+const hasNvidia = () => !!(sys && sys.Gpus.some((g) => /nvidia|geforce|rtx|gtx/i.test(g.Name)));
+let nv = null;
+async function loadNv() {
+  const st = $('#nvState'), info = $('#nvInfo');
+  if (!hasNvidia()) { st.textContent = 'NOT NEEDED'; info.textContent = 'No NVIDIA graphics card in this PC - nothing to do here.'; $('#nvApply').disabled = true; $('#nvRestore').style.display = 'none'; return; }
+  if (!window.api.nvidia || !cfg.gameExe) return;
+  info.textContent = 'Asking the NVIDIA driver…';
+  nv = await window.api.nvidia('status', cfg.gameExe);
+  if (!nv || !nv.ok) {
+    st.textContent = 'UNAVAILABLE'; st.className = 'fovstate';
+    info.textContent = `The NVIDIA driver didn't answer, so this was skipped and nothing was changed. Updating the NVIDIA driver usually fixes it.`;
+    if (nv && nv.msg) window.api.log && window.api.log('WARN', 'nvidia status: ' + nv.msg);
+    $('#nvApply').disabled = true; $('#nvRestore').style.display = 'none'; return;
+  }
+  $('#nvApply').disabled = !!nv.applied;
+  $('#nvRestore').style.display = nv.ours ? '' : 'none';
+  st.textContent = nv.applied ? 'SET' : 'NOT SET'; st.className = 'fovstate' + (nv.applied ? ' on' : '');
+  info.textContent = nv.applied ? `ROS uses its own driver settings${nv.profile ? ' (profile "' + nv.profile + '")' : ''}: full GPU speed + threaded optimization.` : nv.found ? `ROS has an NVIDIA profile${nv.profile ? ' ("' + nv.profile + '")' : ''} but with default settings.` : 'ROS has no NVIDIA profile yet - the optimizer will make one just for ros64.exe.';
+}
+async function nvRun(mode) {
+  $('#nvApply').disabled = true; $('#nvInfo').textContent = mode === 'apply' ? 'Setting the NVIDIA profile - allow the admin prompt…' : 'Restoring…';
+  const r = await window.api.nvidia(mode, cfg.gameExe);
+  if (r && r.ok) { recordChange(mode === 'apply' ? 'NVIDIA profile for ROS set' : 'NVIDIA profile restored'); log(mode === 'apply' ? 'NVIDIA profile set for ROS: full GPU speed + threaded optimization.' : 'NVIDIA driver settings for ROS restored.', 'ok'); toast(mode === 'apply' ? 'NVIDIA PROFILE SET' : 'NVIDIA RESTORED'); }
+  else { log('NVIDIA: ' + ((r && r.msg) || 'failed') + '. Nothing was changed.', 'warn'); toast('NVIDIA: ' + ((r && r.msg) || 'FAILED').toUpperCase(), true); }
+  loadNv();
+}
+$('#nvApply').addEventListener('click', () => nvRun('apply'));
+$('#nvRestore').addEventListener('click', () => nvRun('restore'));
 
 /* ---------- in-game graphics: Max FPS preset ---------- */
 const GFX = [['GRAPHIC_LEVEL', 'Quality', (v) => ['LOWEST', 'LOW', 'MEDIUM', 'HIGH', 'ULTRA'][v] || v, (v) => v === 0],
@@ -437,6 +521,7 @@ async function applyLauncher(values, quiet) {
   else { log('Launcher: ' + (r && r.msg), 'err'); if (!quiet) toast((r && r.msg) || 'Could not save launcher settings', true); }
   return r && r.ok;
 }
+$('#lApply').addEventListener('click', () => { if (String(lpend.fpsCap) !== String(cfg.smoothCap)) cfg.smoothCap = 0; });
 $('#lApply').addEventListener('click', async () => { setBusy(true, 'Saving'); await applyLauncher(lpend); setBusy(false, 'Ready'); });
 $('#lRestore').addEventListener('click', async () => {
   const r = await window.api.engine('launcherrestore');
@@ -738,7 +823,7 @@ function pcClass() {
   const kind = sys.Laptop ? 'LAPTOP' : 'DESKTOP';
   return { tier, kind, battery: !!(sys.Laptop && sys.OnBattery), label: `${tier} ${kind}` };
 }
-function smartPlan() {
+function smartPlan(sm) {
   const pc = pcClass(), weak = pc.tier === 'LOW-END' || pc.tier === 'POTATO';
   const items = [];
   // boosts
@@ -748,61 +833,85 @@ function smartPlan() {
   items.push({ k: 'boost', t: 'Boosts: ' + TOGGLES.filter((t) => tg[t.id]).map((t) => t.title.toLowerCase()).join(', '),
     d: tg.cpumax ? '' : pc.battery ? 'CPU full power off - you are on battery.' : 'CPU full power off - a weak laptop runs hot and slows itself down when forced.' });
   items.push({ k: 'auto', t: 'Auto mode on: boosts by itself whenever ROS starts, undoes when it closes.' });
-  // launcher
+  // launcher + smooth cap
   let lv = null;
-  if (lcur && lcur.found) {
+  const lfound = !!(lcur && lcur.found);
+  if (lfound) {
     lv = recommendLauncher('best');
     if (pc.tier === 'POTATO' || pc.battery) { lv.fpsCap = 60; lv.showOtherSkins = false; }
     if (weak) lv.gpuBoost = false;
-    items.push({ k: 'launcher', t: `Launcher: FPS cap ${capLabel(lv.fpsCap)}, GPU Boost (DXVK) ${lv.gpuBoost ? 'on' : 'off'}, other players' skins ${lv.showOtherSkins ? 'on' : 'off'}, FPS boost + smooth mode on.`,
-      d: pc.tier === 'POTATO' ? 'A steady 60 feels smoother than jumping between 30 and 70.' : lv.gpuBoost ? '' : 'No DXVK: built-in graphics run it badly or not at all.' });
-  } else items.push({ k: 'launcher', t: 'Launcher settings: skipped (ROS Reborn launcher not found).', skip: true });
-  // dxvk
+  }
   const doDx = !!(lv && lv.gpuBoost);
+  let smoothCap = 0;
+  if (sm && sm.enough && !pc.battery) {
+    smoothCap = doDx ? sm.cap : LAUNCHER_CAPS.filter((c) => c <= sm.cap).pop() || 60;
+    if (lv) lv.fpsCap = doDx ? LAUNCHER_CAPS.find((c) => c >= sm.cap) || 'unlimited' : smoothCap;
+  }
+  if (lv) items.push({ k: 'launcher', t: `Launcher: FPS cap ${capLabel(lv.fpsCap)}, GPU Boost (DXVK) ${lv.gpuBoost ? 'on' : 'off'}, other players' skins ${lv.showOtherSkins ? 'on' : 'off'}, FPS boost + smooth mode on.`,
+      d: pc.tier === 'POTATO' ? 'A steady 60 feels smoother than jumping between 30 and 70.' : lv.gpuBoost ? '' : 'No DXVK: built-in graphics run it badly or not at all.' });
+  else items.push({ k: 'launcher', t: 'Launcher settings: skipped (ROS Reborn launcher not found).', skip: true });
+  items.push(smoothCap ? { k: 'smooth', t: `Smooth FPS cap: ${smoothCap} - your PC holds about ${sm.med} FPS in real matches.`, d: 'Steady frames feel smoother than a number that keeps jumping.' }
+    : { k: 'smooth', t: pc.battery ? 'Smooth FPS cap: skipped on battery (60 cap instead).' : 'Smooth FPS cap: after 2 matches - press SMART SETUP again then.', skip: true });
+  // dxvk
   items.push(doDx ? { k: 'dxvk', t: 'DXVK tuning: shaders on all cores, VSync off, same FPS cap.', d: 'Your old DXVK config is backed up.' } : { k: 'dxvk', t: 'DXVK tuning: skipped (GPU Boost off on this PC).', skip: true });
   // in-game graphics
   const doGfx = pc.tier !== 'HIGH-END';
   items.push(doGfx ? { k: 'gfx', t: 'In-game graphics: Max FPS preset (lowest quality, no shadows, no anti-aliasing). Player view distance kept.', d: pc.tier === 'POTATO' ? 'Still under 60? Also lower Resolution in the game settings.' : '' }
     : { k: 'gfx', t: 'In-game graphics: kept as they are - your graphics card is not what limits ROS, so lowering quality gains nothing.', skip: true });
-  return { pc, tg, lv, doDx, doGfx, items };
+  // nvidia
+  const doNv = hasNvidia();
+  items.push(doNv ? { k: 'nv', t: 'NVIDIA profile for ROS: full GPU speed + threaded optimization.', d: 'If the NVIDIA driver does not answer, this step is skipped and nothing changes.' } : { k: 'nv', t: 'NVIDIA profile: not needed (no NVIDIA card).', skip: true });
+  return { pc, tg, lv, doDx, doGfx, doNv, smoothCap, items };
 }
 let smartP = null;
 function renderSmartTier() { if (sys) $('#smartTier').textContent = pcClass().label + (pcClass().battery ? ' · ON BATTERY' : ''); }
 async function openSmart() {
   if (!sys) await loadSys();
   if (!lcur) lcur = await window.api.engine('launcherget');
-  smartP = smartPlan();
+  smartP = smartPlan(await smoothCalc());
   const g = (sys.Gpus || []).map((x) => x.Name.replace(/NVIDIA |GeForce |\(R\)|\(TM\)|Laptop GPU/g, '').trim()).join(' + ');
   $('#smartPc').innerHTML = `Your PC: <b>${esc(smartP.pc.label)}</b> · ${esc(g)} · ${sys.Threads} threads · ${sys.RamGB} GB RAM${smartP.pc.battery ? ' · <b>ON BATTERY</b>' : ''}`;
   $('#smartList').innerHTML = smartP.items.map((i) => `<li class="${i.skip ? 'skip' : ''}" data-k="${i.k}">${esc(i.t)}${i.d ? `<em>${esc(i.d)}</em>` : ''}</li>`).join('');
-  $('#smartNote').textContent = (smartP.pc.battery ? 'Plug in your charger for the best FPS. ' : '') + 'Everything stays changeable, and Undo puts it all back. Windows may ask for admin once.';
+  $('#smartNote').textContent = (smartP.pc.battery ? 'Plug in your charger for the best FPS. ' : '') + 'Everything stays changeable, and Undo puts it all back. Windows asks for admin once.';
   $('#smartApply').disabled = false; $('#smartApply').textContent = 'SET UP MY PC';
   $('#smartScreen').hidden = false;
 }
 async function applySmart() {
   const P = smartP; if (!P) return;
   const mark = (k, cls, extra) => { const li = $(`#smartList li[data-k="${k}"]`); if (li) { li.className = cls; if (extra) li.insertAdjacentHTML('beforeend', `<em>${esc(extra)}</em>`); } };
+  const res = (k, r) => mark(k, r && r.ok ? 'done' : 'fail', r && r.ok ? '' : ((r && r.msg) || 'failed') + ' - skipped');
   $('#smartApply').disabled = true; $('#smartApply').textContent = 'SETTING UP…';
   const gameOn = (await window.api.running([cfg.gameExe]))[cfg.gameExe];
-  cfg.toggles = { ...cfg.toggles, ...P.tg }; cfg.autoMode = true; cfg.autoLauncher = true; cfg.smartDone = 1;
-  await save(); renderToggles(); $('#optAuto').checked = true; $('#optAutoLauncher').checked = true;
+  cfg.toggles = { ...cfg.toggles, ...P.tg }; cfg.autoMode = true; cfg.autoLauncher = true; cfg.smartDone = 1; cfg.smoothCap = P.smoothCap;
+  save(); renderToggles(); $('#optAuto').checked = true; $('#optAutoLauncher').checked = true;
   mark('auto', 'done');
   if (P.lv) { await applyLauncher(P.lv, true); mark('launcher', 'done'); }
-  if (P.doDx) {
-    if (gameOn) mark('dxvk', 'fail', 'Close ROS and press SMART SETUP again for this one.');
-    else { const r = await window.api.engine('dxvkset', { gameExe: cfg.gameExe, cap: capNum(), hud: !!cfg.dxHud }); mark('dxvk', r && r.ok ? 'done' : 'fail', r && r.ok ? '' : (r && r.msg) || 'failed'); }
+  if (P.smoothCap) mark('smooth', 'done');
+  // every admin step in ONE prompt
+  const info = (window.api.appInfo && (await window.api.appInfo())) || {};
+  const needPerf = !!(P.tg.timer || P.tg.memclean || P.tg.pausebg);
+  const req = { gameExe: cfg.gameExe, perf: needPerf, dxvk: P.doDx && !gameOn, cap: capNum(), hud: !!cfg.dxHud, gfx: P.doGfx && !gameOn, nv: P.doNv, selfExe: info.exe || '' };
+  if (gameOn) { if (P.doDx) mark('dxvk', 'fail', 'Close ROS and press SMART SETUP again for this one.'); if (P.doGfx) mark('gfx', 'fail', 'Close ROS and press SMART SETUP again for this one.'); }
+  if (req.perf || req.dxvk || req.gfx || req.nv) {
+    $('#smartApply').textContent = 'ALLOW THE ADMIN PROMPT…';
+    const r = await window.api.engine('smartadmin', req);
+    if (!r || r.ok === false) {
+      const why = (r && r.msg) || 'admin OK was not given';
+      ['dxvk', 'gfx', 'nv'].forEach((k) => req[k] && mark(k, 'fail', why + ' - press SMART SETUP again to retry'));
+    } else {
+      if (req.dxvk) res('dxvk', r.dxvk);
+      if (req.gfx) res('gfx', r.gfx);
+      if (req.nv) res('nv', r.nv);
+    }
   }
-  if (P.doGfx) {
-    if (gameOn) mark('gfx', 'fail', 'Close ROS and press SMART SETUP again for this one.');
-    else { const r = await window.api.engine('fpspreset', { gameExe: cfg.gameExe }); mark('gfx', r && r.ok ? 'done' : 'fail', r && r.ok ? '' : (r && r.msg) || 'failed'); }
-  }
-  await optimize(false); mark('boost', 'done');
+  $('#smartApply').textContent = 'BOOSTING…';
+  await optimize(true); mark('boost', 'done');
   recordChange(`Smart Setup for ${P.pc.label}`);
   log(`Smart Setup done for this ${P.pc.label.toLowerCase()}.`, 'ok');
   toast('SMART SETUP DONE · PRESS PLAY');
   $('#smartApply').textContent = 'DONE ✓';
   $('#smartLater').textContent = 'CLOSE';
-  loadDxvk(); loadGfx();
+  loadDxvk(); loadGfx(); loadSmooth(); loadNv();
 }
 $('#smartBtn').addEventListener('click', openSmart);
 $('#helpBtn').addEventListener('click', async () => { await copyReport(); log('Paste it (Ctrl+V) in your clan Discord so someone can help.', 'ok'); });
@@ -912,7 +1021,7 @@ async function optimize(fromPlay) {
     window.api.engine('optimize', {
       gameExe: cfg.gameExe, gpu: !!t.gpu && toggleAvailable('gpu'), power: !!t.power, gamebar: !!t.gamebar,
       gamemode: !!t.gamemode, fso: !!t.fso, temp: !!t.temp, pcores: !!t.pcores && toggleAvailable('pcores'), wifi: !!t.wifi && toggleAvailable('wifi'), downloaders: !!t.downloaders, close: cfg.close || [],
-      timer: !!t.timer, memclean: !!t.memclean, allowAdmin: !fromPlay
+      timer: !!t.timer, memclean: !!t.memclean, pausebg: !!t.pausebg, allowAdmin: !fromPlay
     }),
     sleep(900)
   ]);
@@ -1115,6 +1224,8 @@ $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e
   if (cfg.toggles.downloaders === undefined) cfg.toggles.downloaders = true;
   if (cfg.toggles.timer === undefined) cfg.toggles.timer = true;
   if (cfg.toggles.cpumax === undefined) cfg.toggles.cpumax = true;
+  if (cfg.toggles.nothrottle === undefined) cfg.toggles.nothrottle = true;
+  if (cfg.toggles.pausebg === undefined) cfg.toggles.pausebg = true;
   if (cfg.toggles.memclean === undefined) cfg.toggles.memclean = true;
   if (cfg.minimizeAfter === undefined || cfg.v < 13) cfg.minimizeAfter = false;
   cfg.v = 13;

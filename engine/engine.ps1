@@ -901,25 +901,10 @@ function Get-MemoryIntegrity {
 
 # ---------------- timer boost + RAM cleaner (one-time admin setup) ----------------
 $MemTask = 'ROS Optimizer RAM Cleaner'
-$PerfMarker = Join-Path $DataDir 'perfsetup.json'
-$KernelKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
-function Test-PerfSetup {
-    schtasks.exe /query /tn $MemTask 2>&1 | Out-Null
-    return ($LASTEXITCODE -eq 0)
-}
-function Install-PerfSetup {
-    $info = @{ timerKeyOld = $null; timerKeySet = $false }
-    $build = [Environment]::OSVersion.Version.Build
-    if ($build -ge 22000) {
-        # Windows 11: let the game benefit from a finer timer while ROS Optimizer holds one
-        $info.timerKeyOld = Get-RegValue $KernelKey 'GlobalTimerResolutionRequests'
-        if (-not (Test-Path $KernelKey)) { New-Item -Path $KernelKey -Force | Out-Null }
-        New-ItemProperty -LiteralPath $KernelKey -Name 'GlobalTimerResolutionRequests' -Value 1 -PropertyType DWord -Force | Out-Null
-        $info.timerKeySet = $true
-    }
-    # RAM cleaner: a fixed command stored inside the task itself (no script file anyone could change)
-    $cs = 'using System;using System.Runtime.InteropServices;public static class RosMem{[DllImport("ntdll.dll")]public static extern int RtlAdjustPrivilege(int p,bool e,bool t,out bool w);[DllImport("ntdll.dll")]public static extern int NtSetSystemInformation(int c,ref int i,int l);public static int Purge(){bool w;RtlAdjustPrivilege(13,true,false,out w);int cmd=4;return NtSetSystemInformation(80,ref cmd,4);}}'
-    $cmd = "Add-Type -TypeDefinition '$cs'; [void][RosMem]::Purge()"
+$BgPauseTask = 'ROS Optimizer Pause Background'
+$BgResumeTask = 'ROS Optimizer Resume Background'
+$PerfSetupVer = 2
+function Register-RosTask([string]$name, [string]$cmd, [string]$desc) {
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
     $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $enc"
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew
@@ -927,16 +912,46 @@ function Install-PerfSetup {
     try {
         # S4U: runs in the background with no window, so it never pops up over the game
         $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Highest
-        Register-ScheduledTask -TaskName $MemTask -Action $act -Principal $pr -Settings $set -Description 'Empties the Windows standby cache during Rules of Survival matches when free RAM is low. Made by ROS Optimizer.' -Force -ErrorAction Stop | Out-Null
+        Register-ScheduledTask -TaskName $name -Action $act -Principal $pr -Settings $set -Description $desc -Force -ErrorAction Stop | Out-Null
     } catch {
         $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $enc"
         $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-        Register-ScheduledTask -TaskName $MemTask -Action $act -Principal $pr -Settings $set -Description 'Empties the Windows standby cache during Rules of Survival matches when free RAM is low. Made by ROS Optimizer.' -Force | Out-Null
+        Register-ScheduledTask -TaskName $name -Action $act -Principal $pr -Settings $set -Description $desc -Force | Out-Null
     }
+}
+function Test-PerfReady {
+    if (-not (Test-Path $PerfMarker)) { return $false }
+    try { $m = Get-Content $PerfMarker -Raw | ConvertFrom-Json; return ([int]$m.ver -ge $PerfSetupVer) } catch { return $false }
+}
+$PerfMarker = Join-Path $DataDir 'perfsetup.json'
+$KernelKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
+function Test-PerfSetup {
+    schtasks.exe /query /tn $MemTask 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+function Install-PerfSetup {
+    $info = @{ timerKeyOld = $null; timerKeySet = $false; ver = 0 }
+    if (Test-Path $PerfMarker) { try { $old = Get-Content $PerfMarker -Raw | ConvertFrom-Json; if ($old.timerKeySet) { $info.timerKeySet = $true; $info.timerKeyOld = $old.timerKeyOld } } catch { } }
+    $build = [Environment]::OSVersion.Version.Build
+    if ($build -ge 22000) {
+        # Windows 11: let the game benefit from a finer timer while ROS Optimizer holds one
+        if (-not $info.timerKeySet) { $info.timerKeyOld = Get-RegValue $KernelKey 'GlobalTimerResolutionRequests' }
+        if (-not (Test-Path $KernelKey)) { New-Item -Path $KernelKey -Force | Out-Null }
+        New-ItemProperty -LiteralPath $KernelKey -Name 'GlobalTimerResolutionRequests' -Value 1 -PropertyType DWord -Force | Out-Null
+        $info.timerKeySet = $true
+    }
+    # RAM cleaner + background pause/resume: fixed commands stored inside the tasks (no script file anyone could change)
+    $cs = 'using System;using System.Runtime.InteropServices;public static class RosMem{[DllImport("ntdll.dll")]public static extern int RtlAdjustPrivilege(int p,bool e,bool t,out bool w);[DllImport("ntdll.dll")]public static extern int NtSetSystemInformation(int c,ref int i,int l);public static int Purge(){bool w;RtlAdjustPrivilege(13,true,false,out w);int cmd=4;return NtSetSystemInformation(80,ref cmd,4);}}'
+    Register-RosTask $MemTask "Add-Type -TypeDefinition '$cs'; [void][RosMem]::Purge()" 'Empties the Windows standby cache during Rules of Survival matches when free RAM is low. Made by ROS Optimizer.'
+    $pause = '$d = Join-Path $env:ProgramData ''ROS-Optimizer''; New-Item -ItemType Directory -Force -Path $d | Out-Null; $f = Join-Path $d ''paused-services.txt''; foreach ($n in ''WSearch'',''DoSvc'',''BITS'') { $s = Get-Service -Name $n -ErrorAction SilentlyContinue; if ($s -and $s.Status -eq ''Running'') { try { Stop-Service -Name $n -Force -ErrorAction Stop; Add-Content -Path $f -Value $n } catch { } } }'
+    $resume = '$f = Join-Path $env:ProgramData ''ROS-Optimizer\paused-services.txt''; if (Test-Path $f) { foreach ($n in (Get-Content $f | Select-Object -Unique)) { try { Start-Service -Name $n -ErrorAction Stop } catch { } }; Remove-Item $f -Force }'
+    Register-RosTask $BgPauseTask $pause 'Pauses Windows Search indexing and update downloads while Rules of Survival runs. Made by ROS Optimizer.'
+    Register-RosTask $BgResumeTask $resume 'Resumes what ROS Optimizer paused when the match ends. Made by ROS Optimizer.'
+    $info.ver = $PerfSetupVer
     [IO.File]::WriteAllText($PerfMarker, (ConvertTo-Json $info -Compress))
 }
 function Remove-PerfSetup {
-    Unregister-ScheduledTask -TaskName $MemTask -Confirm:$false -ErrorAction SilentlyContinue
+    foreach ($t in @($MemTask, $BgPauseTask, $BgResumeTask)) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     if (Test-Path $PerfMarker) {
         $info = Get-Content $PerfMarker -Raw | ConvertFrom-Json
         if ($info.timerKeySet) {
@@ -1024,8 +1039,8 @@ switch ($Action) {
             if ($fcr -like 'ok:*') { $log.Add("Game locked to the $($fcr.Substring(3)) fastest CPU threads (P-cores).") }
             elseif ($fcr -eq 'failed') { $log.Add('Could not move the game to the P-cores (the game blocked it).') }
         }
-        if ($P.timer -or $P.memclean) {
-            $ready = Test-Path $PerfMarker
+        if ($P.timer -or $P.memclean -or $P.pausebg) {
+            $ready = Test-PerfReady
             if (-not $ready -and $P.allowAdmin) {
                 $log.Add('Timer boost / RAM cleaner: asking Windows for a one-time admin OK...')
                 $er = Invoke-Elevated 'perfsetup'
@@ -1035,7 +1050,8 @@ switch ($Action) {
             if ($ready) {
                 if ($P.timer) { $log.Add('Timer boost ready: Windows timer goes to 0.5 ms while ROS runs.') }
                 if ($P.memclean) { $log.Add('RAM cleaner ready: empties the standby cache mid-match if free RAM gets low.') }
-            } elseif (-not $P.allowAdmin) { $log.Add('Timer boost / RAM cleaner need a one-time OK: press BOOST in the app once.') }
+                if ($P.pausebg) { $log.Add('Background pause ready: search indexing and update downloads wait until the match ends.') }
+            } elseif (-not $P.allowAdmin) { $log.Add('Timer boost / RAM cleaner / background pause need a one-time OK: press BOOST in the app once.') }
         }
         Save-State $state
         Emit @{ ok = $true; log = @($log) }
@@ -1187,6 +1203,27 @@ switch ($Action) {
         } catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
     }
     'dxvkrestore-admin' { try { Emit (Restore-Dxvk "$($P.gameExe)") } catch { Emit @{ ok = $false; msg = $_.Exception.Message } } }
+    'smartadmin' {
+        # every admin step of Smart Setup in ONE elevated run, so the player sees a single admin prompt
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $isAdmin) { $er = Invoke-Elevated 'smartadmin'; if ($er) { Emit $er } else { Emit @{ ok = $false; msg = 'admin OK was not given' } }; break }
+        $r = [ordered]@{ ok = $true }
+        if ($P.perf -and -not (Test-PerfReady)) { try { Install-PerfSetup; $r.perf = @{ ok = $true } } catch { $r.perf = @{ ok = $false; msg = $_.Exception.Message } } }
+        if ($P.dxvk) { try { $r.dxvk = Set-Dxvk "$($P.gameExe)" ([int]$P.cap) ([bool]$P.hud) } catch { $r.dxvk = @{ ok = $false; msg = $_.Exception.Message } } }
+        if ($P.gfx) { try { $r.gfx = Set-MaxFpsPreset "$($P.gameExe)" } catch { $r.gfx = @{ ok = $false; msg = $_.Exception.Message } } }
+        if ($P.nv -and $P.selfExe -and (Test-Path -LiteralPath "$($P.selfExe)")) {
+            # the NVIDIA work runs in its own process with a time limit: a stuck driver can't hang the setup
+            $out = Join-Path $env:TEMP ('rosopt-nv-' + [guid]::NewGuid().ToString('N') + '.json')
+            $st = Join-Path $DataDir 'nvprofile.json'
+            try {
+                $pr = Start-Process -FilePath "$($P.selfExe)" -ArgumentList @('--nvtool', 'apply', "`"$($P.gameExe)`"", "`"$st`"", "`"$out`"") -WindowStyle Hidden -PassThru
+                if (-not $pr.WaitForExit(25000)) { try { $pr.Kill() } catch { }; $r.nv = @{ ok = $false; msg = 'the NVIDIA driver is not responding - skipped, nothing was changed' } }
+                elseif (Test-Path -LiteralPath $out) { $r.nv = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $out -Force }
+                else { $r.nv = @{ ok = $false; msg = 'the NVIDIA helper stopped without an answer - skipped' } }
+            } catch { $r.nv = @{ ok = $false; msg = $_.Exception.Message } }
+        }
+        Emit $r
+    }
     'gfxget' { Emit (Get-GameGraphics "$($P.gameExe)") }
     'fpspreset' {
         try {
