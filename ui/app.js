@@ -727,43 +727,85 @@ window.hostCrash = async (cr) => {
   $$('.tab').find((t) => t.dataset.page === 'report').click();
 };
 
-/* ---------- SHARE: settings profiles ---------- */
-let profPath = null;
-$('#profExport').addEventListener('click', async () => {
-  const name = $('#profName').value.trim() || 'My ROS settings';
-  const path = await window.api.pickSave(name.replace(/[\\/:*?"<>|]/g, '') + '.rosprofile');
-  if (!path) return;
-  const r = await window.api.engine('profileexport', { gameExe: cfg.gameExe, path, name, author: $('#profAuthor').value.trim() });
-  if (r && r.ok) { toast('PROFILE SAVED'); log(`${r.msg} ${path}`, 'ok'); window.api.showFile(path); }
-  else toast((r && r.msg) || 'Could not save', true);
-});
-$('#profOpen').addEventListener('click', async () => {
-  const path = await window.api.pickOpen(); if (!path) return;
-  const r = await window.api.engine('profileread', { path });
-  if (!r || !r.ok) { toast((r && r.msg) || 'Could not read that file', true); return; }
-  profPath = path;
-  const s = r.summary || {}; const L = r.launcher;
-  const rows = [['NAME', r.name], ['MADE BY', r.author || '—'], ['SAVED', r.created || '—'],
-    ['SENSITIVITY', s.avatarSensibilityH != null ? `${s.avatarSensibilityH} / ${s.avatarSensibilityV}` : '—'],
-    ['FIRST PERSON', s.avatarFPPSensibilityH ?? '—'], ['SCOPE', s.avatarEyeSensibilityH ?? '—'], ['FOV', s.fov ?? '—'],
-    ['AUTO AIM', s.isAutoAimOn == null ? '—' : s.isAutoAimOn ? 'On' : 'Off']];
-  if (L) rows.push(['LAUNCHER', `DXVK ${L.gpuBoost ? 'on' : 'off'} · cap ${capLabel(L.fpsCap)} · skins ${L.showOtherSkins === false ? 'off' : 'on'}`]);
-  $('#profPreview').innerHTML = rows.map(([k, v]) => `<div class="spec"><span>${esc(k)}</span><div>${esc(v)}</div></div>`).join('');
-  $('#profLaunchRow').style.display = L ? '' : 'none'; $('#profLaunch').checked = false;
-  $('#profApply').style.display = '';
-});
-$('#profApply').addEventListener('click', async () => {
-  if (!profPath) return;
-  setBusy(true, 'Applying');
-  const r = await window.api.engine('profileimport', { gameExe: cfg.gameExe, path: profPath, launcher: $('#profLaunch').checked });
-  setBusy(false, 'Ready');
-  if (r && r.ok) { toast('PROFILE APPLIED'); log(r.msg, 'ok'); recordChange('Settings profile imported'); } else toast((r && r.msg) || 'Could not apply', true);
-});
-$('#profRestore').addEventListener('click', async () => {
-  const r = await window.api.engine('profilerestore', { gameExe: cfg.gameExe });
-  if (r && r.ok) { toast('OLD SETTINGS RESTORED'); log(r.msg, 'ok'); } else toast((r && r.msg) || 'Nothing to undo', true);
-});
 
+/* ---------- SMART SETUP: match everything to this PC ---------- */
+function pcClass() {
+  if (!sys) return { tier: 'MID-RANGE', label: 'PC' };
+  let { tier } = deviceTier();
+  const t = sys.Threads || 4, ram = sys.RamGB || 8;
+  if (tier === 'LOW-END' && (ram <= 6 || t <= 4)) tier = 'POTATO';
+  const kind = sys.Laptop ? 'LAPTOP' : 'DESKTOP';
+  return { tier, kind, battery: !!(sys.Laptop && sys.OnBattery), label: `${tier} ${kind}` };
+}
+function smartPlan() {
+  const pc = pcClass(), weak = pc.tier === 'LOW-END' || pc.tier === 'POTATO';
+  const items = [];
+  // boosts
+  const tg = {};
+  for (const t of TOGGLES) tg[t.id] = toggleAvailable(t.id);
+  tg.cpumax = !pc.battery && !(weak && sys && sys.Laptop); // thin weak laptops throttle when held at full power
+  items.push({ k: 'boost', t: 'Boosts: ' + TOGGLES.filter((t) => tg[t.id]).map((t) => t.title.toLowerCase()).join(', '),
+    d: tg.cpumax ? '' : pc.battery ? 'CPU full power off - you are on battery.' : 'CPU full power off - a weak laptop runs hot and slows itself down when forced.' });
+  items.push({ k: 'auto', t: 'Auto mode on: boosts by itself whenever ROS starts, undoes when it closes.' });
+  // launcher
+  let lv = null;
+  if (lcur && lcur.found) {
+    lv = recommendLauncher('best');
+    if (pc.tier === 'POTATO' || pc.battery) { lv.fpsCap = 60; lv.showOtherSkins = false; }
+    if (weak) lv.gpuBoost = false;
+    items.push({ k: 'launcher', t: `Launcher: FPS cap ${capLabel(lv.fpsCap)}, GPU Boost (DXVK) ${lv.gpuBoost ? 'on' : 'off'}, other players' skins ${lv.showOtherSkins ? 'on' : 'off'}, FPS boost + smooth mode on.`,
+      d: pc.tier === 'POTATO' ? 'A steady 60 feels smoother than jumping between 30 and 70.' : lv.gpuBoost ? '' : 'No DXVK: built-in graphics run it badly or not at all.' });
+  } else items.push({ k: 'launcher', t: 'Launcher settings: skipped (ROS Reborn launcher not found).', skip: true });
+  // dxvk
+  const doDx = !!(lv && lv.gpuBoost);
+  items.push(doDx ? { k: 'dxvk', t: 'DXVK tuning: shaders on all cores, VSync off, same FPS cap.', d: 'Your old DXVK config is backed up.' } : { k: 'dxvk', t: 'DXVK tuning: skipped (GPU Boost off on this PC).', skip: true });
+  // in-game graphics
+  const doGfx = pc.tier !== 'HIGH-END';
+  items.push(doGfx ? { k: 'gfx', t: 'In-game graphics: Max FPS preset (lowest quality, no shadows, no anti-aliasing). Player view distance kept.', d: pc.tier === 'POTATO' ? 'Still under 60? Also lower Resolution in the game settings.' : '' }
+    : { k: 'gfx', t: 'In-game graphics: kept as they are - your graphics card is not what limits ROS, so lowering quality gains nothing.', skip: true });
+  return { pc, tg, lv, doDx, doGfx, items };
+}
+let smartP = null;
+function renderSmartTier() { if (sys) $('#smartTier').textContent = pcClass().label + (pcClass().battery ? ' · ON BATTERY' : ''); }
+async function openSmart() {
+  if (!sys) await loadSys();
+  if (!lcur) lcur = await window.api.engine('launcherget');
+  smartP = smartPlan();
+  const g = (sys.Gpus || []).map((x) => x.Name.replace(/NVIDIA |GeForce |\(R\)|\(TM\)|Laptop GPU/g, '').trim()).join(' + ');
+  $('#smartPc').innerHTML = `Your PC: <b>${esc(smartP.pc.label)}</b> · ${esc(g)} · ${sys.Threads} threads · ${sys.RamGB} GB RAM${smartP.pc.battery ? ' · <b>ON BATTERY</b>' : ''}`;
+  $('#smartList').innerHTML = smartP.items.map((i) => `<li class="${i.skip ? 'skip' : ''}" data-k="${i.k}">${esc(i.t)}${i.d ? `<em>${esc(i.d)}</em>` : ''}</li>`).join('');
+  $('#smartNote').textContent = (smartP.pc.battery ? 'Plug in your charger for the best FPS. ' : '') + 'Everything stays changeable, and Undo puts it all back. Windows may ask for admin once.';
+  $('#smartApply').disabled = false; $('#smartApply').textContent = 'SET UP MY PC';
+  $('#smartScreen').hidden = false;
+}
+async function applySmart() {
+  const P = smartP; if (!P) return;
+  const mark = (k, cls, extra) => { const li = $(`#smartList li[data-k="${k}"]`); if (li) { li.className = cls; if (extra) li.insertAdjacentHTML('beforeend', `<em>${esc(extra)}</em>`); } };
+  $('#smartApply').disabled = true; $('#smartApply').textContent = 'SETTING UP…';
+  const gameOn = (await window.api.running([cfg.gameExe]))[cfg.gameExe];
+  cfg.toggles = { ...cfg.toggles, ...P.tg }; cfg.autoMode = true; cfg.autoLauncher = true; cfg.smartDone = 1;
+  await save(); renderToggles(); $('#optAuto').checked = true; $('#optAutoLauncher').checked = true;
+  mark('auto', 'done');
+  if (P.lv) { await applyLauncher(P.lv, true); mark('launcher', 'done'); }
+  if (P.doDx) {
+    if (gameOn) mark('dxvk', 'fail', 'Close ROS and press SMART SETUP again for this one.');
+    else { const r = await window.api.engine('dxvkset', { gameExe: cfg.gameExe, cap: capNum(), hud: !!cfg.dxHud }); mark('dxvk', r && r.ok ? 'done' : 'fail', r && r.ok ? '' : (r && r.msg) || 'failed'); }
+  }
+  if (P.doGfx) {
+    if (gameOn) mark('gfx', 'fail', 'Close ROS and press SMART SETUP again for this one.');
+    else { const r = await window.api.engine('fpspreset', { gameExe: cfg.gameExe }); mark('gfx', r && r.ok ? 'done' : 'fail', r && r.ok ? '' : (r && r.msg) || 'failed'); }
+  }
+  await optimize(false); mark('boost', 'done');
+  recordChange(`Smart Setup for ${P.pc.label}`);
+  log(`Smart Setup done for this ${P.pc.label.toLowerCase()}.`, 'ok');
+  toast('SMART SETUP DONE · PRESS PLAY');
+  $('#smartApply').textContent = 'DONE ✓';
+  $('#smartLater').textContent = 'CLOSE';
+  loadDxvk(); loadGfx();
+}
+$('#smartBtn').addEventListener('click', openSmart);
+$('#smartApply').addEventListener('click', applySmart);
+$('#smartLater').addEventListener('click', () => { $('#smartScreen').hidden = true; $('#smartLater').textContent = 'NOT NOW'; if (!cfg.smartDone) { cfg.smartDone = -1; save(); } });
 
 /* ---------- SELF-CHECK + report export ---------- */
 let lastChecks = [];
@@ -1071,7 +1113,9 @@ $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e
   log('ROS Optimizer started.');
   await detectGame(false);
   await loadSys();
+  renderSmartTier();
   initHost();
+  if (!cfg.smartDone && cfg.gameExe) setTimeout(openSmart, 800); // first time: offer Smart Setup
   loadNet();
   pollRunning();
 })();

@@ -21,7 +21,6 @@
       <button class="tab" data-page="network">NETWORK</button>
       <button class="tab" data-page="clean">CLEAN</button>
       <button class="tab" data-page="report">REPORTS</button>
-      <button class="tab" data-page="share">SHARE</button>
       <button class="tab" data-page="system">SYSTEM</button>
       <button class="tab" data-page="settings">SETTINGS</button>
     </nav>
@@ -50,6 +49,7 @@
             <div class="hudtile"><div class="ht-top"><span>POWER</span><em id="hPowTag">—</em></div><div class="ht-val" id="hPow">—</div><div class="bar"><div id="hPowBar"></div></div></div>
             <div class="hudtile"><div class="ht-top"><span>DISPLAY</span><em id="hHzTag">—</em></div><div class="ht-val" id="hHz">—</div><div class="bar"><div id="hHzBar"></div></div></div>
           </div>
+          <div class="smartrow"><div><span>YOUR PC</span><b id="smartTier">CHECKING…</b></div><button class="sbtn hot" id="smartBtn">SMART SETUP</button></div>
         </div>
 
         <div class="home-right">
@@ -215,29 +215,6 @@
       </div>
     </section>
 
-    <!-- SHARE -->
-    <section class="page" id="page-share">
-      <div class="pagehead"><h2>SHARE <b>SETTINGS</b></h2></div>
-      <div class="sysgrid">
-        <div class="panel">
-          <div class="ph">SAVE MY SETUP</div>
-          <p class="muted small">Saves your sensitivities, scope and control settings, graphics, FOV and ROS Reborn launcher settings into one <b>.rosprofile</b> file you can send to your clan.</p>
-          <label class="fld">PROFILE NAME<div class="pathrow"><input class="tin" id="profName" value="GARU settings" maxlength="40"></div></label>
-          <label class="fld">MADE BY<div class="pathrow"><input class="tin" id="profAuthor" value="DMN | #R Garu" maxlength="40"></div></label>
-          <button class="optbtn fovapply" id="profExport">SAVE PROFILE FILE</button>
-        </div>
-        <div class="panel">
-          <div class="ph">LOAD A PROFILE</div>
-          <p class="muted small">Load a friend's .rosprofile. Your current settings are backed up first. Close ROS before applying.</p>
-          <button class="sbtn" id="profOpen">CHOOSE FILE…</button>
-          <div id="profPreview" class="profprev"></div>
-          <label class="check" id="profLaunchRow" style="display:none"><input type="checkbox" id="profLaunch"><span></span>Also apply their launcher settings</label>
-          <div class="row"><button class="optbtn fovapply" id="profApply" style="display:none">APPLY PROFILE</button></div>
-          <button class="link" id="profRestore" style="margin-top:14px">UNDO LAST IMPORT</button>
-        </div>
-      </div>
-    </section>
-
     <!-- SYSTEM -->
     <section class="page" id="page-system">
       <div class="pagehead"><h2>YOUR <b>RIG</b></h2><button class="link" id="refreshSys">REFRESH</button></div>
@@ -293,7 +270,7 @@
           <div class="ph" style="margin-top:22px">RESET</div>
           <p class="muted small">Put every Windows setting back the way it was. To remove the app: Windows Settings &gt; Apps &gt; ROS Optimizer.</p>
           <button class="sbtn danger" id="undoAll">UNDO ALL TWEAKS</button>
-          <p class="muted tiny">ROS Optimizer 2.5.0 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
+          <p class="muted tiny">ROS Optimizer 2.6.0 · Made only for Rules of Survival. Not affiliated with NetEase or any ROS server.</p>
         </div>
       </div>
     </section>
@@ -323,6 +300,15 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<div id="smartScreen" class="upd-screen" hidden>
+  <div class="upd-box smart-box">
+    <div class="upd-title">SMART <b>SETUP</b></div>
+    <div class="smart-pc" id="smartPc"></div>
+    <ul class="smart-list" id="smartList"></ul>
+    <p class="upd-hint" id="smartNote"></p>
+    <div class="row"><button class="optbtn fovapply" id="smartApply">SET UP MY PC</button><button class="link" id="smartLater">NOT NOW</button></div>
+  </div>
+</div>
 <div id="updScreen" class="upd-screen" hidden>
   <div class="upd-box">
     <div class="upd-title">UPDATING <b id="updVer"></b></div>
