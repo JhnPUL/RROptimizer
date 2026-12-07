@@ -398,3 +398,11 @@ body.simple .tabs .tab[data-page="home"] { pointer-events: none; }
 .modebtn { color: var(--y); border-color: rgba(255,210,31,.4); }
 body.simple .modebtn { color: var(--muted); border-color: var(--line); }
 .logbtn { white-space: nowrap; }
+
+/* home status: is the optimizer actually working? */
+.statusrow { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; font-size: 12px; }
+.statusrow span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.statusrow span::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--g); }
+.statusrow span.bad { color: var(--r); } .statusrow span.bad::before { background: var(--r); }
+.statusrow span.warn::before { background: var(--y); }
+.statusrow b { color: var(--fg, #fff); font-weight: 600; }

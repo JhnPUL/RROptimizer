@@ -30,7 +30,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.7.1"
+const AppVersion = "2.7.2"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -795,6 +795,8 @@ func bind() {
 	w.Bind("go_getAutoStart", getAutoStart)
 	w.Bind("go_checkUpdate", checkUpdate)
 	w.Bind("go_applyUpdate", applyUpdate)
+	w.Bind("go_detectNative", nativeDetect)
+	w.Bind("go_lastBoost", lastBoost)
 	w.Bind("go_nvidia", func(mode, gameExe string) map[string]interface{} {
 		if mode != "status" && mode != "apply" && mode != "restore" {
 			return map[string]interface{}{"ok": false}

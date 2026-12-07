@@ -164,16 +164,27 @@ function selectEdition(ed, announce) {
   save(); renderGame(); renderEditions();
   if (announce) { toast(ed.Name + ' SELECTED'); log('Switched to ' + ed.Name, 'ok'); loadSys(); loadLauncher(); }
 }
+let engineOk = true;
 async function detectGame(manual) {
   setBusy(true, 'Scanning');
   const r = await window.api.engine('detect');
   setBusy(false, 'Ready');
   if (r && r.warn && asList(r.warn).length && window.api.log) asList(r.warn).forEach((w) => window.api.log('WARN', 'detect step ' + w));
-  if (!r || r.ok === false) {
-    log(`The optimizer's engine (PowerShell) did not answer: ${(r && r.msg) || 'no reply'}. Antivirus or a Windows policy may be blocking it. Go to HOME > NEED HELP? and send it.`, 'err');
-    toast('ENGINE BLOCKED? · PRESS NEED HELP?', true);
+  let res = r;
+  if (!r || r.ok === false || !asList(r.editions).length) {
+    // backup finder without PowerShell (antivirus / policy blocking it, or nothing found)
+    const n = window.api.detectNative ? await window.api.detectNative() : null;
+    if (n && asList(n.editions).length) {
+      res = n;
+      if (!r || r.ok === false) log(`Game detection had a problem (${(r && r.msg) || 'no reply'}) - found the game with the backup finder instead.`, 'warn');
+    } else if (!r || r.ok === false) {
+      log(`The optimizer's engine (PowerShell) did not answer: ${(r && r.msg) || 'no reply'}. Antivirus or a Windows policy may be blocking it - boosts can't run. Press NEED HELP? and send it.`, 'err');
+      toast('ENGINE BLOCKED? · PRESS NEED HELP?', true);
+    }
   }
-  detected = { editions: asList(r && r.editions), games: asList(r && r.games), launchers: asList(r && r.launchers) };
+  engineOk = !!(r && r.ok !== false);
+  if (!engineOk) { const h = await window.api.engine('hello'); engineOk = !!(h && h.ok !== false); } // detect failed, but does the engine itself run?
+  detected = { editions: asList(res && res.editions), games: asList(res && res.games), launchers: asList(res && res.launchers) };
   const eds = detected.editions;
   if (eds.length) {
     const keep = !manual && cfg.edition && eds.find((e) => e.Name === cfg.edition);
@@ -184,7 +195,25 @@ async function detectGame(manual) {
     renderGame(); renderEditions();
     log('No Rules of Survival version found. Choose it in Settings.', 'err');
   }
+  renderStatus();
 }
+
+/* ---------- HOME status: shows at a glance whether the optimizer is really working ---------- */
+async function renderStatus() {
+  const box = $('#statusRow'); if (!box) return;
+  const parts = [];
+  parts.push(cfg.gameExe ? `<span>Game <b>${esc(cfg.edition || 'found')}</b></span>` : `<span class="bad">Game <b>NOT FOUND</b> - press SMART SETUP or choose it in Settings</span>`);
+  if (!engineOk) parts.push(`<span class="bad">Engine <b>BLOCKED</b> - boosts can't run, press NEED HELP?</span>`);
+  parts.push(cfg.autoMode ? `<span>Auto mode <b>ON</b></span>` : `<span class="warn">Auto mode <b>OFF</b> - boost only when you press PLAY</span>`);
+  const lb = window.api.lastBoost ? await window.api.lastBoost() : null;
+  if (lb && lb.t) {
+    const d = new Date(lb.t * 1000), today = new Date().toDateString() === d.toDateString();
+    const n = (cfg.lastBoostSet || '').split(',').filter((x) => x.trim()).length;
+    parts.push(`<span>Last boost <b>${today ? 'today' : d.toLocaleDateString()} ${d.toTimeString().slice(0, 5)}</b>${n ? ` · ${n} boosts` : ''}</span>`);
+  } else parts.push(`<span class="warn">Not boosted yet - press PLAY</span>`);
+  box.innerHTML = parts.join('');
+}
+
 $('#gameSelect').addEventListener('change', (e) => { cfg.gameExe = e.target.value; cfg.gameManual = true; save(); renderGame(); loadSys(); });
 $('#launcherSelect').addEventListener('change', (e) => { cfg.launcherExe = e.target.value; cfg.launcherManual = true; save(); renderGame(); });
 $('#browseGame').addEventListener('click', async () => { const p = await window.api.pickExe('Choose the game program (ros64.exe)'); if (p) { cfg.gameExe = p; cfg.gameManual = true; save(); renderGame(); loadSys(); } });
@@ -924,6 +953,7 @@ function applyMode() {
   $('#modeBtn').title = simple ? 'Show all tabs and settings' : 'Show only Home and PLAY';
   if (simple && !$('#page-home').classList.contains('active')) $$('.tab').find((t) => t.dataset.page === 'home').click();
 }
+$('#optAuto') && $('#optAuto').addEventListener('change', () => setTimeout(renderStatus, 300));
 $('#modeBtn').addEventListener('click', () => {
   cfg.uiMode = cfg.uiMode === 'simple' ? 'pro' : 'simple'; save(); applyMode();
   toast(cfg.uiMode === 'simple' ? 'SIMPLE MODE · JUST PRESS PLAY' : 'PRO MODE · ALL SETTINGS SHOWN');
@@ -982,6 +1012,8 @@ async function discordReport() {
   const L = [`ROS Optimizer ${info.version || '?'} report`];
   if (sys) L.push(`Win ${sys.Build} | ${sys.Cpu} | ${(sys.Gpus || []).map((g) => g.Name).join(' + ')} | ${sys.RamGB} GB`);
   L.push(`Version: ${cfg.edition || 'none'}`, `Game: ${cfg.gameExe || 'NOT FOUND'}`, `Launcher: ${cfg.launcherExe || 'NOT FOUND'}`);
+  const lb = window.api.lastBoost ? await window.api.lastBoost() : null;
+  L.push(`Engine: ${engineOk ? 'ok' : 'BLOCKED'} | Auto mode: ${cfg.autoMode ? 'on' : 'off'} | Last boost: ${lb && lb.t ? new Date(lb.t * 1000).toLocaleString() : 'never'} | Smart Setup: ${cfg.smartDone === 1 ? 'done' : 'no'}`);
   if (detected.editions && detected.editions.length) L.push('Found: ' + detected.editions.map((e) => `${e.Name} [${e.Exe ? 'game' : 'NO GAME'}, ${e.Launcher ? 'launcher' : 'NO LAUNCHER'}]`).join('; '));
   const probs = lastChecks.filter((c) => c.status !== 'ok');
   L.push(probs.length ? 'Checks: ' + probs.map((c) => `${c.status.toUpperCase()} ${c.name}: ${c.detail}`).join(' / ') : 'Checks: all ok');
@@ -1036,6 +1068,7 @@ async function optimize(fromPlay) {
   if (r && r.ok) {
     const set = TOGGLES.filter((x) => t[x.id] && toggleAvailable(x.id)).map((x) => x.title).join(', ');
     if (set !== cfg.lastBoostSet) { cfg.lastBoostSet = set; recordChange('Boosts set: ' + (set || 'none')); }
+    setTimeout(renderStatus, 500);
   }
   ov.classList.add('done'); $('#ovTitle').textContent = r && r.ok ? 'BOOSTED' : 'ERROR';
   window.bgBoost = 0;
@@ -1244,7 +1277,9 @@ $('#optOverlayCorner').addEventListener('change', (e) => { cfg.overlayCorner = e
   await loadSys();
   renderSmartTier();
   initHost();
-  if (!cfg.smartDone && cfg.gameExe) setTimeout(openSmart, 800); // first time: offer Smart Setup
+  // first time - and once more for everyone after 2.7.2: before it, broken detection often made Smart Setup skip or run without the game
+  if (cfg.gameExe && (!cfg.smartDone || (cfg.smartVer || 0) < 2)) { cfg.smartVer = 2; save(); setTimeout(openSmart, 800); }
+  renderStatus();
   loadNet();
   pollRunning();
 })();
