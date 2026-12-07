@@ -196,12 +196,31 @@ async function detectGame(manual) {
     log('No Rules of Survival version found. Choose it in Settings.', 'err');
   }
   renderStatus();
+  checkRepair();
+}
+
+/* ---------- ROS Reborn launcher: repair a self-update that broke halfway ---------- */
+let repair = null;
+async function checkRepair() {
+  repair = null;
+  if (!cfg.launcherExe || !/reborn/i.test(cfg.launcherExe)) return;
+  const r = await window.api.engine('launcherrepaircheck', { launcherExe: cfg.launcherExe });
+  if (r && r.needed) { repair = r; log(`The ROS launcher update stopped halfway (${asList(r.files).length} file(s) are still old). Press REPAIR LAUNCHER on Home.`, 'warn'); }
+  renderStatus();
+}
+async function doRepair() {
+  const b = $('#repairBtn'); if (b) { b.disabled = true; b.textContent = 'REPAIRING… ALLOW THE ADMIN PROMPT'; }
+  const r = await window.api.engine('launcherrepair', { launcherExe: cfg.launcherExe });
+  if (r && r.ok) { log(r.msg, 'ok'); toast('ROS LAUNCHER REPAIRED · PRESS PLAY'); recordChange('ROS launcher update repaired'); }
+  else { log('Repair: ' + ((r && r.msg) || 'failed'), 'err'); toast(((r && r.msg) || 'REPAIR FAILED').toUpperCase(), true); }
+  await checkRepair();
 }
 
 /* ---------- HOME status: shows at a glance whether the optimizer is really working ---------- */
 async function renderStatus() {
   const box = $('#statusRow'); if (!box) return;
   const parts = [];
+  if (repair && repair.needed) parts.push(`<span class="bad">ROS launcher update <b>BROKEN</b> <button class="sbtn hot" id="repairBtn">REPAIR LAUNCHER</button></span>`);
   parts.push(cfg.gameExe ? `<span>Game <b>${esc(cfg.edition || 'found')}</b></span>` : `<span class="bad">Game <b>NOT FOUND</b> - press SMART SETUP or choose it in Settings</span>`);
   if (!engineOk) parts.push(`<span class="bad">Engine <b>BLOCKED</b> - boosts can't run, press NEED HELP?</span>`);
   parts.push(cfg.autoMode ? `<span>Auto mode <b>ON</b></span>` : `<span class="warn">Auto mode <b>OFF</b> - boost only when you press PLAY</span>`);
@@ -212,6 +231,7 @@ async function renderStatus() {
     parts.push(`<span>Last boost <b>${today ? 'today' : d.toLocaleDateString()} ${d.toTimeString().slice(0, 5)}</b>${n ? ` · ${n} boosts` : ''}</span>`);
   } else parts.push(`<span class="warn">Not boosted yet - press PLAY</span>`);
   box.innerHTML = parts.join('');
+  const rb = $('#repairBtn'); if (rb) rb.addEventListener('click', doRepair);
 }
 
 $('#gameSelect').addEventListener('change', (e) => { cfg.gameExe = e.target.value; cfg.gameManual = true; save(); renderGame(); loadSys(); });
@@ -1013,6 +1033,7 @@ async function discordReport() {
   if (sys) L.push(`Win ${sys.Build} | ${sys.Cpu} | ${(sys.Gpus || []).map((g) => g.Name).join(' + ')} | ${sys.RamGB} GB`);
   L.push(`Version: ${cfg.edition || 'none'}`, `Game: ${cfg.gameExe || 'NOT FOUND'}`, `Launcher: ${cfg.launcherExe || 'NOT FOUND'}`);
   const lb = window.api.lastBoost ? await window.api.lastBoost() : null;
+  if (repair && repair.needed) L.push(`LAUNCHER UPDATE BROKEN: ${asList(repair.files).slice(0, 5).join(', ')} | ${(repair.error || '').slice(0, 160)}`);
   L.push(`Engine: ${engineOk ? 'ok' : 'BLOCKED'} | Auto mode: ${cfg.autoMode ? 'on' : 'off'} | Last boost: ${lb && lb.t ? new Date(lb.t * 1000).toLocaleString() : 'never'} | Smart Setup: ${cfg.smartDone === 1 ? 'done' : 'no'}`);
   if (detected.editions && detected.editions.length) L.push('Found: ' + detected.editions.map((e) => `${e.Name} [${e.Exe ? 'game' : 'NO GAME'}, ${e.Launcher ? 'launcher' : 'NO LAUNCHER'}]`).join('; '));
   const probs = lastChecks.filter((c) => c.status !== 'ok');
@@ -1104,7 +1125,17 @@ $('#btnPlay').addEventListener('click', async () => {
         }
       })(), 8000);
     }
-    // 3) start it - even if it seems open (that brings an open launcher to the front)
+    // 3) start it - but never a second copy of an open launcher: restarting it can break its self-update
+    if (cfg.launcherExe && now[cfg.launcherExe]) {
+      log('The ROS launcher is already open - switch to it and press Play there.', 'ok');
+      toast('LAUNCHER ALREADY OPEN · PRESS PLAY THERE');
+      if (cfg.minimizeAfter) setTimeout(() => window.api.minimize(), 2500);
+      return;
+    }
+    if (repair && repair.needed) {
+      toast('THE ROS LAUNCHER UPDATE BROKE · PRESS REPAIR LAUNCHER ON HOME', true);
+      log('The ROS launcher update stopped halfway, so the launcher may not open. Press REPAIR LAUNCHER on Home first.', 'err');
+    }
     const needsLauncher = /REBORN|APEX/.test(cfg.edition || '') || /reborn/i.test(cfg.gameExe || '');
     if (needsLauncher && !cfg.launcherExe) {
       log('The launcher was not found. ROS Reborn only starts through its launcher - choose RosReborn.exe.', 'warn');

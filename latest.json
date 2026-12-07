@@ -1,7 +1,7 @@
 {
-  "version": "2.7.2",
-  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.2.zip",
-  "sha256": "c0a446ea167231029b2ac30d025f1f69419f6568ac4e2a19d5eee6a7c3ccd856",
-  "setupSha256": "f85e99c9a2e72a54558bd5cd5a7e3db50b44a82a14c1be56b3e6747530cb83e4",
-  "notes": "Makes sure the optimizer really works on every PC: backup game finder, Home shows if it is working, Smart Setup offered again once."
+  "version": "2.7.3",
+  "url": "https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.3.zip",
+  "sha256": "cf8a8c1ebe8250226b6e0196ef583c0e97450cd1e964e1783ac3e79d1ee475c8",
+  "setupSha256": "b6eb10aef8e173ff5867542a6727e3318eee06e4f3aea48e92056ccdbefd89cf",
+  "notes": "Repair launcher button for a broken ROS Reborn launcher update. Fixes Smart Setup reporting a false error and the fast-cores lock not running at game start."
 }

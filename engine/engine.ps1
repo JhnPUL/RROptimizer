@@ -135,8 +135,8 @@ function Find-Games {
 
     # 1) game or launcher running right now
     try {
-        foreach ($p in (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(?i)(ros\d*|ros_?64|ros.?reborn|ros.?origin|ros.?apex)$' })) {
-            try { if ($p.Path) { Check-Root (Resolve-GameRoot $p.Path) 'Running now' } } catch { }
+        foreach ($proc in (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(?i)(ros\d*|ros_?64|ros.?reborn|ros.?origin|ros.?apex)$' })) {
+            try { if ($proc.Path) { Check-Root (Resolve-GameRoot $proc.Path) 'Running now' } } catch { }
         }
     } catch { $script:DetectWarn += "1: " + $_.Exception.Message }
 
@@ -321,8 +321,8 @@ function Set-FastCores([string]$exe) {
     if ($fc.Mask -eq 0) { return 'not-hybrid' }
     $n = [IO.Path]::GetFileNameWithoutExtension($exe)
     $done = $false
-    foreach ($p in @(Get-Process -Name $n -ErrorAction SilentlyContinue)) {
-        try { $p.ProcessorAffinity = [IntPtr]$fc.Mask; $done = $true } catch { }
+    foreach ($proc in @(Get-Process -Name $n -ErrorAction SilentlyContinue)) {
+        try { $proc.ProcessorAffinity = [IntPtr]$fc.Mask; $done = $true } catch { }
     }
     if ($done) { return "ok:$($fc.Fast)" } else { return 'failed' }
 }
@@ -676,7 +676,7 @@ function Get-RecycleMB {
 function Get-CleanScan([string]$exe) {
     $items = @()
     foreach ($t in Get-CleanTargets $exe) {
-        $mb = 0; foreach ($p in $t.paths) { $mb += Get-DirMB $p ([int]$t.older) }
+        $mb = 0; foreach ($dirPath in $t.paths) { $mb += Get-DirMB $dirPath ([int]$t.older) }
         $items += [pscustomobject]@{ id = $t.id; name = $t.name; desc = $t.desc; mb = [math]::Round($mb, 1) }
     }
     $items += [pscustomobject]@{ id = 'recycle'; name = 'Recycle Bin'; desc = 'Files you already deleted. Emptying it removes them for good.'; mb = (Get-RecycleMB) }
@@ -707,7 +707,7 @@ function Invoke-Clean($ids, [string]$exe) {
     foreach ($t in Get-CleanTargets $exe) {
         if (@($ids) -notcontains $t.id) { continue }
         if ($t.game -and $gameOn) { $log += "$($t.name): skipped while the game is running."; continue }
-        $freed = 0; foreach ($p in $t.paths) { $freed += Clear-Dir $p ([int]$t.older) '*' "$($t.skip)" }
+        $freed = 0; foreach ($dirPath in $t.paths) { $freed += Clear-Dir $dirPath ([int]$t.older) '*' "$($t.skip)" }
         $total += $freed; $log += "$($t.name): freed $([math]::Round($freed)) MB."
     }
     if (@($ids) -contains 'recycle') {
@@ -874,6 +874,48 @@ function Restore-Dxvk([string]$exe) {
     return @{ ok = $false; msg = 'Nothing to restore - the optimizer never changed the DXVK config.' }
 }
 
+# ---------------- ROS Reborn launcher: repair a self-update that broke halfway ----------------
+# The launcher downloads its new version into RosRebornHook\updates\launcher-<id> and copies it over
+# its install folder. If a file is in use, the copy stops halfway: mixed old/new files and a launcher
+# that no longer opens. This copies only the files that differ from the launcher's own downloaded copy.
+function Get-LauncherRepair([string]$launcherExe) {
+    $r = @{ needed = $false }
+    $hook = Join-Path $env:LOCALAPPDATA 'RosRebornHook'
+    $st = Read-Json (Join-Path $hook 'update-state.json')
+    if (-not $st -or -not $st.launcherStaged -or -not $st.launcherFailure) { return $r }
+    if (-not $launcherExe -or -not (Test-Path -LiteralPath $launcherExe)) { return $r }
+    $src = Join-Path $hook ('updates\launcher-' + $st.launcherStaged)
+    $dst = Split-Path $launcherExe -Parent
+    if (-not (Test-Path -LiteralPath (Join-Path $src 'RosReborn.exe'))) { return $r }
+    $diff = @()
+    foreach ($f in (Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue)) {
+        $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+        $d = Join-Path $dst $rel
+        if (-not (Test-Path -LiteralPath $d)) { $diff += $rel; continue }
+        $di = Get-Item -LiteralPath $d
+        if ($di.Length -ne $f.Length -or (Get-FileHash -LiteralPath $d -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash) { $diff += $rel }
+    }
+    $r.needed = $diff.Count -gt 0
+    $r.files = @($diff); $r.src = $src; $r.dst = $dst
+    $r.error = "$($st.launcherFailure.error)"
+    return $r
+}
+function Invoke-LauncherRepair([string]$launcherExe) {
+    $c = Get-LauncherRepair $launcherExe
+    if (-not $c.needed) { return @{ ok = $true; msg = 'The launcher is complete - nothing to repair.' } }
+    if (Get-Process -Name 'RosReborn' -ErrorAction SilentlyContinue) { return @{ ok = $false; msg = 'Close the ROS Reborn launcher first (also from the tray), then try again.' } }
+    $bk = Join-Path $DataDir ('launcher-backup\' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    foreach ($rel in $c.files) {
+        $s = Join-Path $c.src $rel; $d = Join-Path $c.dst $rel
+        if (Test-Path -LiteralPath $d) { $b = Join-Path $bk $rel; New-Item -ItemType Directory -Force -Path (Split-Path $b -Parent) | Out-Null; Copy-Item -LiteralPath $d -Destination $b -Force }
+        New-Item -ItemType Directory -Force -Path (Split-Path $d -Parent) | Out-Null
+        Copy-Item -LiteralPath $s -Destination $d -Force -ErrorAction Stop
+    }
+    $after = Get-LauncherRepair $launcherExe
+    if ($after.needed) { return @{ ok = $false; msg = "Still $(@($after.files).Count) file(s) different - a file may be in use. Restart the PC and try again." } }
+    return @{ ok = $true; msg = "Launcher repaired: $(@($c.files).Count) file(s) updated from its own download. Open it normally now." }
+}
+
 # ---------------- Max FPS in-game preset ----------------
 # Lowers what costs the most CPU/GPU, keeps AOI (how far players are drawn) and resolution.
 $GraphicsFiles = @('graphics_settings.txt', 'rl_graphics_preferences.json')
@@ -882,7 +924,7 @@ function Get-GameGraphics([string]$exe) {
     if (-not $docs) { return @{ found = $false } }
     $g = Read-Json (Join-Path $docs 'graphics_settings.txt')
     if (-not $g) { return @{ found = $false } }
-    $o = @{ found = $true }; foreach ($p in $g.PSObject.Properties) { $o[$p.Name] = $p.Value }
+    $o = @{ found = $true }; foreach ($prop in $g.PSObject.Properties) { $o[$prop.Name] = $prop.Value }
     $o.maxed = ($g.GRAPHIC_LEVEL -eq 0 -and $g.CSM_LEVEL -eq 0 -and -not $g.IS_MSAA_ON -and -not $g.USE_NEXT_GEN_BAKE)
     return $o
 }
@@ -1107,7 +1149,7 @@ switch ($Action) {
             $ps = Get-Process -Name $n -ErrorAction SilentlyContinue
             if ($ps) {
                 Start-Sleep -Seconds 5
-                foreach ($p in @(Get-Process -Name $n -ErrorAction SilentlyContinue)) { try { $p.PriorityClass = 'AboveNormal'; $done = $true } catch { } }
+                foreach ($proc in @(Get-Process -Name $n -ErrorAction SilentlyContinue)) { try { $proc.PriorityClass = 'AboveNormal'; $done = $true } catch { } }
                 if ($P.pcores) { $fcr = Set-FastCores "$($P.gameExe)" }
                 break
             }
@@ -1246,16 +1288,23 @@ switch ($Action) {
         if ($P.gfx) { try { $r.gfx = Set-MaxFpsPreset "$($P.gameExe)" } catch { $r.gfx = @{ ok = $false; msg = $_.Exception.Message } } }
         if ($P.nv -and $P.selfExe -and (Test-Path -LiteralPath "$($P.selfExe)")) {
             # the NVIDIA work runs in its own process with a time limit: a stuck driver can't hang the setup
-            $out = Join-Path $env:TEMP ('rosopt-nv-' + [guid]::NewGuid().ToString('N') + '.json')
+            # (never name a variable $out here: PowerShell names ignore case and $Out is where Emit writes)
+            $nvOut = Join-Path $env:TEMP ('rosopt-nv-' + [guid]::NewGuid().ToString('N') + '.json')
             $st = Join-Path $DataDir 'nvprofile.json'
             try {
-                $pr = Start-Process -FilePath "$($P.selfExe)" -ArgumentList @('--nvtool', 'apply', "`"$($P.gameExe)`"", "`"$st`"", "`"$out`"") -WindowStyle Hidden -PassThru
+                $pr = Start-Process -FilePath "$($P.selfExe)" -ArgumentList @('--nvtool', 'apply', "`"$($P.gameExe)`"", "`"$st`"", "`"$nvOut`"") -WindowStyle Hidden -PassThru
                 if (-not $pr.WaitForExit(25000)) { try { $pr.Kill() } catch { }; $r.nv = @{ ok = $false; msg = 'the NVIDIA driver is not responding - skipped, nothing was changed' } }
-                elseif (Test-Path -LiteralPath $out) { $r.nv = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $out -Force }
+                elseif (Test-Path -LiteralPath $nvOut) { $r.nv = Get-Content -LiteralPath $nvOut -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $nvOut -Force }
                 else { $r.nv = @{ ok = $false; msg = 'the NVIDIA helper stopped without an answer - skipped' } }
             } catch { $r.nv = @{ ok = $false; msg = $_.Exception.Message } }
         }
         Emit $r
+    }
+    'launcherrepaircheck' { try { $c = Get-LauncherRepair "$($P.launcherExe)"; $c.ok = $true; Emit $c } catch { Emit @{ ok = $false; needed = $false; msg = $_.Exception.Message } } }
+    'launcherrepair' {
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $isAdmin) { $er = Invoke-Elevated 'launcherrepair'; if ($er) { Emit $er } else { Emit @{ ok = $false; msg = 'admin OK was not given' } }; break }
+        try { Emit (Invoke-LauncherRepair "$($P.launcherExe)") } catch { Emit @{ ok = $false; msg = $_.Exception.Message } }
     }
     'gfxget' { Emit (Get-GameGraphics "$($P.gameExe)") }
     'fpspreset' {

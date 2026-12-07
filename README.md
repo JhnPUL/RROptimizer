@@ -2,7 +2,7 @@
 
 A launcher-style PC optimizer made only for **Rules of Survival** - ROS Reborn, ROS Origin, ROS Apex and the Steam version.
 
-**[Download v2.7.2](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.2.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
+**[Download v2.7.3](https://github.com/JhnPUL/RROptimizer/raw/main/releases/ROS-Optimizer-2.7.3.zip)** (3.3 MB) - unzip it and run the Setup. It installs per user, no admin needed.
 Windows may say "Windows protected your PC" because the app is not code-signed yet: click **More info > Run anyway**. You can check the file first, see [Is it safe?](#is-it-safe).
 
 ![ROS Optimizer demo](docs/demo.gif)
@@ -45,7 +45,7 @@ Windows may say "Windows protected your PC" because the app is not code-signed y
 
 - **It never touches the game program or its memory.** It changes Windows settings, the game's own settings files and the ROS Reborn launcher's settings file - things you could change yourself. The overlay is a separate window drawn on top of the screen.
 - **Everything is undoable**: Settings > Undo all tweaks, or uninstall it (Windows Settings > Apps), which undoes the tweaks first. Settings files are backed up before they are changed.
-- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.7.2.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
+- **Check the download**: the SHA-256 fingerprints are in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). In PowerShell: `Get-FileHash .\ROS-Optimizer-2.7.3.zip`. You can also upload the zip to [VirusTotal](https://www.virustotal.com) - new unsigned apps that run PowerShell are sometimes flagged by one or two engines; the source is all here to read.
 
 ## How it works
 
