@@ -23,32 +23,32 @@ import (
 
 // ids and layouts from NVIDIA's nvapi.h / nvapi_interface.h / NvApiDriverSettings.h
 const (
-	nvInitialize          = 0x0150e828
-	nvUnload              = 0xd22bdd7e
-	nvDrsCreateSession    = 0x0694d52e
-	nvDrsDestroySession   = 0xdad9cff8
-	nvDrsLoadSettings     = 0x375dbd6b
-	nvDrsSaveSettings     = 0xfcbc7e14
-	nvDrsCreateProfile    = 0xcc176068
-	nvDrsDeleteProfile    = 0x17093206
-	nvDrsFindProfile      = 0x7e4a9a0b
-	nvDrsCreateApp        = 0x4347a9de
-	nvDrsFindApp          = 0xeee566b2
-	nvDrsSetSetting       = 0x577dd202
-	nvDrsGetSetting       = 0x73bf8338
-	nvDrsDeleteSetting    = 0xe4a26362
-	nvErrIncompatible     = -9
-	nvErrPrivilege        = -137
-	nvErrSettingNotFound  = -160
-	nvErrProfileNotFound  = -163
-	nvErrExeNotFound      = -166
-	nvStr                 = 2048 * 2 // NvAPI_UnicodeString bytes
-	nvSettingPState       = 0x1057EB71
-	nvPStatePreferMax     = 1
-	nvSettingThreadCtl    = 0x20C1221E
-	nvThreadOn            = 1
-	nvProfileName         = "ROS Optimizer - Rules of Survival"
-	nvToolTimeout         = 25 * time.Second
+	nvInitialize         = 0x0150e828
+	nvUnload             = 0xd22bdd7e
+	nvDrsCreateSession   = 0x0694d52e
+	nvDrsDestroySession  = 0xdad9cff8
+	nvDrsLoadSettings    = 0x375dbd6b
+	nvDrsSaveSettings    = 0xfcbc7e14
+	nvDrsCreateProfile   = 0xcc176068
+	nvDrsDeleteProfile   = 0x17093206
+	nvDrsFindProfile     = 0x7e4a9a0b
+	nvDrsCreateApp       = 0x4347a9de
+	nvDrsFindApp         = 0xeee566b2
+	nvDrsSetSetting      = 0x577dd202
+	nvDrsGetSetting      = 0x73bf8338
+	nvDrsDeleteSetting   = 0xe4a26362
+	nvErrIncompatible    = -9
+	nvErrPrivilege       = -137
+	nvErrSettingNotFound = -160
+	nvErrProfileNotFound = -163
+	nvErrExeNotFound     = -166
+	nvStr                = 2048 * 2 // NvAPI_UnicodeString bytes
+	nvSettingPState      = 0x1057EB71
+	nvPStatePreferMax    = 1
+	nvSettingThreadCtl   = 0x20C1221E
+	nvThreadOn           = 1
+	nvProfileName        = "ROS Optimizer - Rules of Survival"
+	nvToolTimeout        = 25 * time.Second
 )
 
 var nvWanted = []struct {

@@ -4,12 +4,12 @@
 package main
 
 import (
-	"math"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -30,7 +30,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const AppVersion = "2.7.0"
+const AppVersion = "2.7.1"
 
 // UpdateURL: a JSON file {"version":"x.y.z","url":"https://...","notes":"..."}; empty = no update check.
 var UpdateURL = "https://raw.githubusercontent.com/JhnPUL/RROptimizer/main/latest.json"
@@ -222,9 +222,9 @@ func dpiScale() float64 {
 }
 
 var (
-	pGetWindowRect     = user32.NewProc("GetWindowRect")
-	winMax             bool
-	winNormal          [4]int32 // x, y, w, h before maximize
+	pGetWindowRect = user32.NewProc("GetWindowRect")
+	winMax         bool
+	winNormal      [4]int32 // x, y, w, h before maximize
 )
 
 // workArea: the usable part of the screen the window is on (without the taskbar), in pixels.
@@ -378,7 +378,7 @@ func boostNow(reason string) {
 		"gameExe": cfgStr(c, "gameExe"), "gpu": b("gpu"), "power": b("power"), "gamebar": b("gamebar"),
 		"gamemode": b("gamemode"), "fso": b("fso"), "temp": false, "pcores": b("pcores"),
 		"wifi": b("wifi"), "downloaders": b("downloaders"), "close": closeList,
-		"timer": b("timer"), "memclean": b("memclean"), "pausebg": b("pausebg"), "allowAdmin": false,
+		"timer": b("timer"), "memclean": b("memclean"), "pausebg": b("pausebg"), "cpumax": b("cpumax"), "allowAdmin": false,
 	})
 	if m, ok := r.(map[string]interface{}); ok && m["ok"] == true {
 		recordBoost(true)

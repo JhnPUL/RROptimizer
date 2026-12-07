@@ -18,7 +18,7 @@ const TOGGLES = [
   { id: 'power', title: 'MAX POWER PLAN', desc: 'High / Ultimate performance so the CPU never slows down.', rec: true },
   { id: 'gamebar', title: 'KILL RECORDING', desc: 'Turns off Game Bar background capture that causes stutter.', rec: true },
   { id: 'pcores', title: 'FAST CORES ONLY', desc: 'Keeps ROS on the fast P-cores of your CPU. ROS leans on one core, so this targets your real bottleneck.', rec: true },
-  { id: 'cpumax', title: 'CPU FULL POWER', desc: 'While ROS runs: CPU never slows down, no sleeping cores, aggressive turbo. ROS leans on one CPU core, so this is the biggest FPS help. Laptop runs warmer while you play; back to normal when ROS closes.', rec: true },
+  { id: 'cpumax', title: 'CPU FULL POWER', desc: 'CPU never slows down and no cores sleep while you play (on the power plan the boost uses). ROS leans on one CPU core, so this helps most. Laptop runs warmer; back to normal when ROS closes (Auto mode) or on Undo.', rec: true },
   { id: 'nothrottle', title: 'NO POWER THROTTLING', desc: 'Windows 11 can quietly slow a game down or push it to slow cores to save power. This tells Windows: never for ROS. Only the game process, ends when it closes.', rec: true },
   { id: 'pausebg', title: 'PAUSE BACKGROUND JOBS', desc: 'Windows Search indexing and update downloads wait until the match ends - no sudden stutters or ping spikes. Resumes right after. Needs a one-time admin OK.', rec: true },
   { id: 'timer', title: 'TIMER BOOST', desc: 'Windows timer at 0.5 ms while ROS runs, so frames come out more evenly. Back to normal when ROS closes. Needs a one-time admin OK.', rec: true },
@@ -168,6 +168,7 @@ async function detectGame(manual) {
   setBusy(true, 'Scanning');
   const r = await window.api.engine('detect');
   setBusy(false, 'Ready');
+  if (r && r.warn && asList(r.warn).length && window.api.log) asList(r.warn).forEach((w) => window.api.log('WARN', 'detect step ' + w));
   if (!r || r.ok === false) {
     log(`The optimizer's engine (PowerShell) did not answer: ${(r && r.msg) || 'no reply'}. Antivirus or a Windows policy may be blocking it. Go to HOME > NEED HELP? and send it.`, 'err');
     toast('ENGINE BLOCKED? · PRESS NEED HELP?', true);
@@ -421,17 +422,17 @@ async function smoothCalc() {
   const hz = sys ? Math.max(60, ...sys.Gpus.map((g) => g.Refresh || 0)) : 240;
   const want = Math.min(med * 0.9, hz);
   const cap = CAP_STEPS.filter((c) => c <= want).pop() || 30;
-  return { enough: true, n: perf.length, med: Math.round(med), low: Math.round(lowMed), cap };
+  return { enough: true, n: perf.length, med: Math.round(med), low: Math.round(lowMed), cap, driving: perf.every((x) => x.perfSrc === 'driving') };
 }
 async function loadSmooth() {
   smooth = await smoothCalc();
   const st = $('#capState'), info = $('#capInfo');
   if (!smooth || !smooth.enough) {
-    info.textContent = `Play ${2 - ((smooth && smooth.n) || 0)} more match${(smooth && smooth.n) === 1 ? '' : 'es'} so the optimizer can see what your PC really holds.`;
+    info.textContent = `Play ${2 - ((smooth && smooth.n) || 0)} more match${(smooth && smooth.n) === 1 ? '' : 'es'} with some driving - newer ROS only records its frame rate in vehicles, so that is what the optimizer measures.`;
     st.textContent = 'NEEDS MATCHES'; st.className = 'fovstate'; $('#capApply').disabled = true; return;
   }
   $('#capApply').disabled = false;
-  info.innerHTML = `In your last ${smooth.n} matches ROS ran at about <b>${smooth.med} FPS</b>${smooth.low ? ` (worst moments ${smooth.low})` : ''}. A steady <b>${smooth.cap}</b> will feel smoother than jumping around.`;
+  info.innerHTML = `In your last ${smooth.n} matches ROS ran at about <b>${smooth.med} FPS</b>${smooth.low ? ` (worst moments ${smooth.low})` : ''}${smooth.driving ? ' while driving' : ''}. A steady <b>${smooth.cap}</b> will feel smoother than jumping around.`;
   st.textContent = cfg.smoothCap ? `ON · ${cfg.smoothCap}` : 'OFF'; st.className = 'fovstate' + (cfg.smoothCap ? ' on' : '');
 }
 async function applySmooth(quiet) {
@@ -701,7 +702,7 @@ function renderBench(ms) {
   st.textContent = verdict[0] === 'good' ? 'BOOST HELPS' : verdict[0] === 'bad' ? 'CHECK SETTINGS' : 'NO CLEAR CHANGE';
   st.className = 'fovstate' + (verdict[0] === 'good' ? ' on' : verdict[0] === 'bad' ? ' bad' : '');
   box.innerHTML = `<div class="cmprow cmphead"><span>${off.length} OFF · ${on.length} ON (last 5 each)</span><span>BOOST OFF</span><span>BOOST ON</span><span>CHANGE</span></div>${html}
-    <div class="bench-verdict ${verdict[0]}">${verdict[1]}${few ? ' Only 1 match on one side - one more each makes it more reliable.' : ''}${perf ? '' : ' FPS shows once the game logs performance during both kinds of matches.'}</div>`;
+    <div class="bench-verdict ${verdict[0]}">${verdict[1]}${few ? ' Only 1 match on one side - one more each makes it more reliable.' : ''}${perf ? (off.concat(on).some((m) => m.perfSrc === 'driving') ? ' FPS is measured while driving (newer ROS only records it in vehicles).' : '') : ' FPS shows once both kinds of matches have some driving in them (newer ROS only records frame rate in vehicles).'}</div>`;
 }
 function renderCompare(ms, events) {
   const sel = $('#cmpSel'), box = $('#cmpBox');
@@ -1021,7 +1022,7 @@ async function optimize(fromPlay) {
     window.api.engine('optimize', {
       gameExe: cfg.gameExe, gpu: !!t.gpu && toggleAvailable('gpu'), power: !!t.power, gamebar: !!t.gamebar,
       gamemode: !!t.gamemode, fso: !!t.fso, temp: !!t.temp, pcores: !!t.pcores && toggleAvailable('pcores'), wifi: !!t.wifi && toggleAvailable('wifi'), downloaders: !!t.downloaders, close: cfg.close || [],
-      timer: !!t.timer, memclean: !!t.memclean, pausebg: !!t.pausebg, allowAdmin: !fromPlay
+      timer: !!t.timer, memclean: !!t.memclean, pausebg: !!t.pausebg, cpumax: !!t.cpumax, allowAdmin: !fromPlay
     }),
     sleep(900)
   ]);

@@ -157,26 +157,21 @@ func perfTick(c map[string]interface{}, gameOn bool) {
 		throttledOff = map[uint32]bool{}
 	}
 	bgTick(gameOn, tog("pausebg"))
-	// CPU full power: only while ROS runs. On start-up also undo anything left from a crash.
-	wantCPU := gameOn && tog("cpumax")
-	if !cpuChecked || wantCPU != cpuOn {
+	// CPU full power is applied by the boost itself (after the power plan switch) and undone by relax/undo.
+	// On start-up, in Auto mode, put back anything a crash left behind.
+	if !cpuChecked {
 		cpuChecked = true
-		if wantCPU {
-			if r, ok := runEngine("cpumax", nil).(map[string]interface{}); ok && r["ok"] == true {
-				cpuOn = true
-				jsLog("CPU full power on while ROS runs (no core parking, aggressive turbo).", "ok")
+		if !gameOn && cfgBool(c, "autoMode") {
+			if r, ok := runEngine("cpurelax", nil).(map[string]interface{}); ok {
+				if n, _ := r["restored"].(float64); n > 0 {
+					logf("INFO", "CPU power settings restored at start-up (%v)", n)
+				}
 			}
-		} else {
-			runEngine("cpurelax", nil)
-			if cpuOn {
-				jsLog("CPU back to normal power.", "ok")
-			}
-			cpuOn = false
 		}
 	}
 }
 
-var cpuOn, cpuChecked bool
+var cpuChecked bool
 
 // ---------------- live FPS from the game's own log ----------------
 var (

@@ -26,26 +26,28 @@ type perfWin struct {
 }
 
 type match struct {
-	Start    float64 `json:"start"`
-	End      float64 `json:"end"`
-	Map      string  `json:"map"`
-	Mode     string  `json:"mode"`
-	Rank     int     `json:"rank"`
-	Total    int     `json:"total"`
-	Kills    int     `json:"kills"`
-	Finished bool    `json:"finished"`
-	PingAvg  float64 `json:"pingAvg"`
-	PingMin  float64 `json:"pingMin"`
-	PingMax  float64 `json:"pingMax"`
-	Jitter   float64 `json:"jitter"`
-	Spikes   int     `json:"spikes"`
-	Samples  int     `json:"samples"`
-	FPS      float64 `json:"fps"`
-	Low1     float64 `json:"low1"`
-	Stutters int     `json:"stutters"`
-	Worst    float64 `json:"worstMs"`
-	HasPerf  bool    `json:"hasPerf"`
-	Boost    string  `json:"boost"`
+	drive    []float64 // FPS from vehicle traces (ROS no longer writes local-perf)
+	Start    float64   `json:"start"`
+	End      float64   `json:"end"`
+	Map      string    `json:"map"`
+	Mode     string    `json:"mode"`
+	Rank     int       `json:"rank"`
+	Total    int       `json:"total"`
+	Kills    int       `json:"kills"`
+	Finished bool      `json:"finished"`
+	PingAvg  float64   `json:"pingAvg"`
+	PingMin  float64   `json:"pingMin"`
+	PingMax  float64   `json:"pingMax"`
+	Jitter   float64   `json:"jitter"`
+	Spikes   int       `json:"spikes"`
+	Samples  int       `json:"samples"`
+	FPS      float64   `json:"fps"`
+	Low1     float64   `json:"low1"`
+	Stutters int       `json:"stutters"`
+	Worst    float64   `json:"worstMs"`
+	HasPerf  bool      `json:"hasPerf"`
+	PerfSrc  string    `json:"perfSrc,omitempty"` // "" = game perf log, "driving" = vehicle traces
+	Boost    string    `json:"boost"`
 	pings    []float64
 	perf     []perfWin
 }
@@ -134,6 +136,13 @@ func finish(m *match) {
 			m.HasPerf = true
 		}
 	}
+	if !m.HasPerf && len(m.drive) >= 2 {
+		v := append([]float64(nil), m.drive...)
+		sort.Float64s(v)
+		m.FPS = round1(v[len(v)/2])   // median while driving
+		m.Low1 = round1(v[len(v)/10]) // slowest 10% of the traces
+		m.HasPerf, m.PerfSrc = true, "driving"
+	}
 }
 
 func round1(f float64) float64 { return math.Round(f*10) / 10 }
@@ -158,7 +167,7 @@ func matchReport(exe string) interface{} {
 		line := sc.Bytes()
 		ev := eventName(line)
 		switch ev {
-		case "local-battle-matching", "local-battle-match-timer", "local-battle-latency", "local-perf", "local-battle-result", "local-match-recorded":
+		case "local-battle-matching", "local-battle-match-timer", "local-battle-latency", "local-perf", "local-battle-result", "local-match-recorded", "local-battle-engine-trace":
 		default:
 			continue
 		}
@@ -213,6 +222,13 @@ func matchReport(exe string) interface{} {
 					cur.perf = append(cur.perf, w)
 				}
 				cur.End = t
+			}
+		case "local-battle-engine-trace":
+			// newer ROS builds stopped writing local-perf; vehicle traces still carry a measured frame rate
+			if cur != nil && !cur.Finished {
+				if sm, _ := d["summary"].(map[string]interface{}); sm != nil && num(sm["seconds"]) >= 2 && num(sm["fps"]) > 0 {
+					cur.drive = append(cur.drive, num(sm["fps"]))
+				}
 			}
 		case "local-battle-result":
 			if cur != nil && !cur.Finished {

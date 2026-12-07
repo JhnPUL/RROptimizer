@@ -32,7 +32,7 @@ type updInfo struct {
 }
 
 var (
-	updMu      sync.Mutex
+	updMu       sync.Mutex
 	updRunning  bool
 	justUpdated bool
 )

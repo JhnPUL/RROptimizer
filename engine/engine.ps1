@@ -32,7 +32,7 @@ function Emit($obj) {
 
 # ---------------- registry + undo state ----------------
 function Get-RegValue($path, $name) {
-    try { return (Get-ItemProperty -LiteralPath $path -Name $name -ErrorAction Stop).$name } catch { return $null }
+    try { return (Get-Item -LiteralPath $path -ErrorAction Stop).GetValue($name) } catch { return $null }
 }
 function Set-RegValue($path, $name, $value, $type) {
     if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
@@ -103,6 +103,7 @@ function Resolve-GameRoot([string]$exePath) {
 }
 
 function Find-Games {
+    $script:DetectWarn = @()   # a failing step is noted and skipped - it never stops detection
     $games = @{}; $launchers = @{}
     $checked = @{}
 
@@ -133,83 +134,104 @@ function Find-Games {
     }
 
     # 1) game or launcher running right now
-    foreach ($p in (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(?i)(ros\d*|ros_?64|ros.?reborn|ros.?origin|ros.?apex)$' })) {
-        try { if ($p.Path) { Check-Root (Resolve-GameRoot $p.Path) 'Running now' } } catch { }
-    }
+    try {
+        foreach ($p in (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(?i)(ros\d*|ros_?64|ros.?reborn|ros.?origin|ros.?apex)$' })) {
+            try { if ($p.Path) { Check-Root (Resolve-GameRoot $p.Path) 'Running now' } } catch { }
+        }
+    } catch { $script:DetectWarn += "1: " + $_.Exception.Message }
 
     # 2) installed programs list
-    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    foreach ($k in $keys) {
-        Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $NameRx } | ForEach-Object {
-            if ($_.InstallLocation) { Check-Root $_.InstallLocation.Trim('"') 'Installed programs' }
-            if ($_.DisplayIcon) {
-                $ic = ($_.DisplayIcon -split ',')[0].Trim('"')
-                if (Test-Path -LiteralPath $ic) { Check-Root (Resolve-GameRoot $ic) 'Installed programs' }
-            }
-        }
-    }
-
-    # 3) Start menu and desktop shortcuts
-    $shell = $null; try { $shell = New-Object -ComObject WScript.Shell } catch { }
-    if ($shell) {
-        $lnkDirs = @([Environment]::GetFolderPath('StartMenu'), [Environment]::GetFolderPath('CommonStartMenu'),
-                     [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'))
-        foreach ($ld in $lnkDirs) {
-            if (-not $ld -or -not (Test-Path $ld)) { continue }
-            Get-ChildItem -Path $ld -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match $NameRx } | ForEach-Object {
+    try {
+        $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        # read every program entry on its own: Get-ItemProperty on "Uninstall\*" throws "Specified cast is not valid"
+        # for the whole list when ANY program wrote a broken value, which used to stop detection on some PCs
+        foreach ($k in $keys) {
+            $subs = @(); try { $subs = @(Get-ChildItem -LiteralPath ($k.TrimEnd('*').TrimEnd('\')) -ErrorAction Stop) } catch { continue }
+            foreach ($sk in $subs) {
                 try {
-                    $t = $shell.CreateShortcut($_.FullName).TargetPath
-                    if ($t -and (Test-Path -LiteralPath $t)) { Check-Root (Resolve-GameRoot $t) 'Shortcut' }
+                    $dn = "$($sk.GetValue('DisplayName'))"
+                    if ($dn -notmatch $NameRx) { continue }
+                    $il = "$($sk.GetValue('InstallLocation'))"
+                    if ($il) { Check-Root $il.Trim('"') 'Installed programs' }
+                    $di = "$($sk.GetValue('DisplayIcon'))"
+                    if ($di) {
+                        $ic = ($di -split ',')[0].Trim('"')
+                        if ($ic -and (Test-Path -LiteralPath $ic)) { Check-Root (Resolve-GameRoot $ic) 'Installed programs' }
+                    }
                 } catch { }
             }
         }
-    }
+    } catch { $script:DetectWarn += "2: " + $_.Exception.Message }
+
+    # 3) Start menu and desktop shortcuts
+    try {
+        $shell = $null; try { $shell = New-Object -ComObject WScript.Shell } catch { }
+        if ($shell) {
+            $lnkDirs = @([Environment]::GetFolderPath('StartMenu'), [Environment]::GetFolderPath('CommonStartMenu'),
+                         [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'))
+            foreach ($ld in $lnkDirs) {
+                if (-not $ld -or -not (Test-Path $ld)) { continue }
+                Get-ChildItem -Path $ld -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match $NameRx } | ForEach-Object {
+                    try {
+                        $t = $shell.CreateShortcut($_.FullName).TargetPath
+                        if ($t -and (Test-Path -LiteralPath $t)) { Check-Root (Resolve-GameRoot $t) 'Shortcut' }
+                    } catch { }
+                }
+            }
+        }
+    } catch { $script:DetectWarn += "3: " + $_.Exception.Message }
 
     # 4) common install folders on every local drive
-    $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | ForEach-Object { $_.DeviceID + '\' })
-    foreach ($dr in $drives) {
-        foreach ($base in @($dr, (Join-Path $dr 'Program Files'), (Join-Path $dr 'Program Files (x86)'), (Join-Path $dr 'Games'), (Join-Path $dr 'Program Files\NetEase'), (Join-Path $dr 'Program Files (x86)\NetEase'))) {
-            if (-not (Test-Path -LiteralPath $base)) { continue }
-            Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object {
-                Check-Root $_.FullName 'Folder scan'
+    try {
+        $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue | ForEach-Object { $_.DeviceID + '\' })
+        foreach ($dr in $drives) {
+            foreach ($base in @($dr, (Join-Path $dr 'Program Files'), (Join-Path $dr 'Program Files (x86)'), (Join-Path $dr 'Games'), (Join-Path $dr 'Program Files\NetEase'), (Join-Path $dr 'Program Files (x86)\NetEase'))) {
+                if (-not (Test-Path -LiteralPath $base)) { continue }
+                Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object {
+                    Check-Root $_.FullName 'Folder scan'
+                }
+            }
+            # ObsidianGames publishes ROS Origin - check everything in it
+            $obs = Join-Path $dr 'ObsidianGames'
+            if (Test-Path -LiteralPath $obs) {
+                Check-Root $obs 'Folder scan'
+                Get-ChildItem -LiteralPath $obs -Directory -ErrorAction SilentlyContinue | ForEach-Object { Check-Root $_.FullName 'Folder scan' }
             }
         }
-        # ObsidianGames publishes ROS Origin - check everything in it
-        $obs = Join-Path $dr 'ObsidianGames'
-        if (Test-Path -LiteralPath $obs) {
-            Check-Root $obs 'Folder scan'
-            Get-ChildItem -LiteralPath $obs -Directory -ErrorAction SilentlyContinue | ForEach-Object { Check-Root $_.FullName 'Folder scan' }
+        $progs = Join-Path $env:LOCALAPPDATA 'Programs'
+        if (Test-Path -LiteralPath $progs) {
+            Get-ChildItem -LiteralPath $progs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Folder scan' }
         }
-    }
-    $progs = Join-Path $env:LOCALAPPDATA 'Programs'
-    if (Test-Path -LiteralPath $progs) {
-        Get-ChildItem -LiteralPath $progs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Folder scan' }
-    }
+    } catch { $script:DetectWarn += "4: " + $_.Exception.Message }
 
     # 5) Steam libraries
-    $steam = Get-RegValue 'HKCU:\Software\Valve\Steam' 'SteamPath'
-    if ($steam) {
-        $libs = @($steam.Replace('/', '\'))
-        $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
-        if (Test-Path -LiteralPath $vdf) {
-            foreach ($m in [regex]::Matches((Get-Content -LiteralPath $vdf -Raw), '"path"\s+"([^"]+)"')) { $libs += $m.Groups[1].Value.Replace('\\', '\') }
-        }
-        foreach ($lib in ($libs | Select-Object -Unique)) {
-            $common = Join-Path $lib 'steamapps\common'
-            if (Test-Path -LiteralPath $common) {
-                Get-ChildItem -LiteralPath $common -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Steam' }
+    try {
+        $steam = Get-RegValue 'HKCU:\Software\Valve\Steam' 'SteamPath'
+        if ($steam) {
+            $libs = @($steam.Replace('/', '\'))
+            $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
+            if (Test-Path -LiteralPath $vdf) {
+                foreach ($m in [regex]::Matches((Get-Content -LiteralPath $vdf -Raw), '"path"\s+"([^"]+)"')) { $libs += $m.Groups[1].Value.Replace('\\', '\') }
+            }
+            foreach ($lib in ($libs | Select-Object -Unique)) {
+                $common = Join-Path $lib 'steamapps\common'
+                if (Test-Path -LiteralPath $common) {
+                    Get-ChildItem -LiteralPath $common -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Steam' }
+                }
             }
         }
-    }
+    } catch { $script:DetectWarn += "5: " + $_.Exception.Message }
 
     # 6) launchers next to the game: e.g. D:\Games\RosReborn(2.0)\ (game) + D:\Games\RosReborn\ (launcher)
-    foreach ($gx in @($games.Values)) {
-        $parent = Split-Path $gx.Root -Parent
-        if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { continue }
-        Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Next to the game' }
-    }
+    try {
+        foreach ($gx in @($games.Values)) {
+            $parent = Split-Path $gx.Root -Parent
+            if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { continue }
+            Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $NameRx } | ForEach-Object { Check-Root $_.FullName 'Next to the game' }
+        }
+    } catch { $script:DetectWarn += "6: " + $_.Exception.Message }
 
     # prefer the 64-bit client
     $g = @($games.Values | Sort-Object @{ Expression = { if ($_.Exe -match '(?i)ros_?64\.exe$') { 0 } else { 1 } } }, @{ Expression = { if ($_.Source -eq 'Running now') { 0 } else { 1 } } })
@@ -230,7 +252,7 @@ function Find-Games {
         }
     }
     $editions = @($editions | Sort-Object @{ Expression = { if ($_.Running) { 0 } else { 1 } } }, @{ Expression = { if ($_.Exe) { 0 } else { 1 } } }, Name)
-    return @{ editions = $editions; games = $g; launchers = $l }
+    return @{ ok = $true; editions = $editions; games = $g; launchers = $l; warn = @($script:DetectWarn) }
 }
 
 function Get-Edition([string]$path) {
@@ -964,6 +986,13 @@ function Remove-PerfSetup {
 
 # ---------------- actions ----------------
 function Invoke-Action([string]$Action) {
+# actions that change the undo record run one at a time (two engines saving it together used to lose changes)
+$lock = $null
+if (@('optimize', 'undo', 'relax', 'cpumax', 'cpurelax') -contains $Action) {
+    $lock = New-Object System.Threading.Mutex($false, 'Local\ROSOptimizerUndoState')
+    try { [void]$lock.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { }
+}
+try {
 switch ($Action) {
     'detect'  { Emit (Find-Games) }
     'sysinfo' { Emit (Get-SysInfo) }
@@ -987,6 +1016,10 @@ switch ($Action) {
             $name = Set-BestPowerPlan
             if ($name) { $log.Add("Power plan: $name.") }
             else { $log.Add('This PC uses Windows power modes. Set Settings > System > Power > Power mode to Best performance.') }
+        }
+        if ($P.cpumax) {
+            $d = @(Set-CpuMax $state)
+            if ($d.Count) { $log.Add('CPU full power: no slowing down, no sleeping cores' + $(if ($d -contains 'PERFBOOSTMODE') { ', aggressive turbo' } else { '' }) + '. Back to normal when ROS closes.') }
         }
         if ($P.gamebar) {
             Set-Tracked $state 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0 'DWord'
@@ -1286,6 +1319,9 @@ switch ($Action) {
         Emit $r
     }
     default { Emit @{ ok = $false; msg = "Unknown action $Action" } }
+}
+} finally {
+    if ($lock) { try { $lock.ReleaseMutex() } catch { }; $lock.Dispose() }
 }
 }
 
